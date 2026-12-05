@@ -23,6 +23,10 @@ the session in Tokenograph.
 
 ![The legend panel](legend/sample.png)
 
+There is a port to the **Claude desktop app** as well (macOS): an overlay draws the same hole
+over the Claude window, one for each Code-tab session, with the same read-outs and the same
+hover legend. See [Claude desktop overlay (macOS)](#claude-desktop-overlay-macos).
+
 ## Status
 
 A working spike, built in a day and shared as is. It has run on exactly one Mac (macOS 27,
@@ -37,7 +41,8 @@ section on how it works should be enough for you or your agent to adapt it.
   need OSC passthrough).
 - **Python 3.8+.** The bridge uses only the standard library.
 - **Tokenograph**, for burn, heat and flares. Without it the hole still tracks context fill.
-- **macOS with the Swift toolchain**, only for the hover legend.
+- **macOS with the Swift toolchain**, only for the hover legend and the Claude desktop overlay
+  (the overlay needs macOS 14 or later).
 
 ## Try it without installing anything
 
@@ -126,6 +131,137 @@ rm ~/.cache/blackhole-instrument/legend-debug
 
 If the ring trails or sits off the hole, `~/.cache/blackhole-instrument/legend-config.json` takes
 `{"time_offset": seconds, "top_inset": points, "tab_bar": points}`.
+
+## Claude desktop overlay (macOS)
+
+The Claude desktop app is not a terminal, so there is no shader to load into it. The
+overlay gets the same hole into the Claude window another way: it captures the display,
+runs the instrument shader over the part of that picture the Claude window covers, and
+draws the result in a transparent window on top. That window ignores the mouse, so every
+click and scroll lands on whatever is underneath.
+
+One hole per running Code-tab session, in the top-right corner of the Claude window, sized
+by that session's context fill, with the same burn, heat and flare read-outs. It treats the
+Claude window as Ghostty treats a terminal: sizes are fractions of the window, the bottom
+third (where you type) is left alone, and nothing outside the window is touched. It shows
+only while Claude is the frontmost app; switch to anything else and it is gone, and the
+screen is no longer being captured.
+
+```sh
+overlay/build.sh                                          # builds overlay/BlackholeOverlay.app
+scripts/switch.py on                                      # installs it as a login item and starts it
+scripts/switch.py restart-overlay                         # after a rebuild, or after granting the permission
+overlay/.build/release/BlackholeOverlay --demo --verbose  # a made-up session, to look at it now
+```
+
+The first run needs **Screen & System Audio Recording** permission (System Settings >
+Privacy & Security): switch **BlackholeOverlay** on there, then `scripts/switch.py
+restart-overlay`. macOS shows its screen-recording indicator in the menu bar while a hole is up.
+Until it is allowed, the overlay finds sessions but draws nothing, and says so every five
+seconds in `~/.cache/blackhole-instrument/overlay.log`.
+
+The permission belongs to whichever app macOS holds responsible for the process. Run the
+binary from a terminal, or from a Claude session, and that is the terminal or Claude, which
+probably already has it: the hole appears and BlackholeOverlay itself has been allowed
+nothing. That is how the first version seemed fine for a day and then was gone after a
+restart of the Mac: it had been started by hand, so nothing started it again, and the login
+item that now does is judged on its own name. `overlay/build.sh` changes the ad-hoc
+signature, so macOS asks again after each rebuild.
+
+The login item is the LaunchAgent `com.blackholeinstrument.overlay`; `scripts/switch.py
+status` shows it and `scripts/switch.py off` removes it. `pkill -x BlackholeOverlay` stops
+it until the next login or `scripts/switch.py restart-overlay` (it exits cleanly, so launchd
+leaves it stopped; a crash is restarted).
+
+**Hover legend.** Hold the pointer on the hole and the same panel the Ghostty legend shows
+appears, with that session's live numbers; one click opens it in Tokenograph. The panel is
+the Ghostty helper's own (`legend/Sources/BlackholeLegend/Panel.swift` is shared), but the
+overlay needs none of that helper's detective work: it drew the hole, so it knows where it is.
+
+**The knob.** Under the read-outs the panel has a knob that turns through the tuner's eight
+looks, from nothing to the most violent: Pure lens, Zen, M87* donut, Gargantua, Inferno,
+Face-on ember, Quasar, Blazar. Drag around it or scroll on it. It has a faint detent at
+each look and anything between two detents is a blend of them, so the disk morphs as you
+turn. It starts wherever the shader file is set (so the overlay matches Ghostty until you
+touch it; a look that is none of the eight shows up as a ninth, "As tuned"), and where you
+leave it is saved as `look` in the settings file. It changes the overlay only: the shader
+file, and so Ghostty, is not touched. No recompiling is involved; the overlay feeds the
+shader's `DiskLook` from uniforms.
+
+How it finds sessions and numbers:
+
+- A Code-tab session is a `claude` process the desktop app starts from its own copy under
+  `~/Library/Application Support/Claude/claude-code/`, with no terminal. The overlay looks
+  for those every two seconds and takes the session id from `--resume` / `--session-id`.
+- Claude Code's hooks fire for these sessions too, so the bridge already keeps a state file
+  for each. What is missing is the status line, which is what refreshes fill, burn and heat
+  in a terminal. The overlay does that part: when a session's transcript changes it runs
+  `blackhole_instrument.py tick` for it and reads the frame back from the state file.
+- Chats and sessions that run in the cloud have no local process or transcript, so they get
+  no hole.
+- `--session <id>` also shows any other session the bridge is tracking, for example one in
+  a terminal. `<id>` is the name of its file in `~/.cache/blackhole-instrument/`.
+
+The shader file is used as it is, compiled by OpenGL with Ghostty's inputs supplied by a
+small prelude, so tuner edits apply here too (the overlay reloads the file when it changes).
+The frame goes in as the same cursor-colour and palette bytes the bridge would send a
+terminal; `tests/test_overlay.py` holds the Swift packing to the Python one.
+
+Settings live in `~/.config/blackhole-instrument/overlay.json`, read again whenever the file
+changes. All keys are optional; these are the defaults:
+
+```json
+{"surface": "window", "only_when_active": true, "size_scale": 0.6, "lens_reach": 4,
+ "tunables": {"TOKEN_REACH": 0.45},
+ "fps": 60, "alpha": [0.012, 0.06], "max_holes": 6}
+```
+
+- `size_scale` multiplies `HOLE_RADIUS`. Chat text is harder to read bent than terminal
+  output, so the hole is somewhat smaller here than in Ghostty: at 0.6 a session at 59%
+  is unmistakably fat and the left half of the window still reads. 1.0 is Ghostty's size.
+- `lens_reach` is how far the bending spreads, in shadow radii. The shader's own is 7.
+- `tunables` overrides any `const float` in the shader for the overlay only; the file on
+  disk is not touched. The default keeps the hole roaming on its own side of the window
+  (`TOKEN_REACH`); lower `TOKEN_AREA_MAX` to cap how big it gets at 100% context.
+- `surface: "display"` gives the hole the whole screen instead of the Claude window, and
+  `only_when_active: false` keeps it up whatever app is in front. Together they are the
+  first version of this overlay: fun, and in the way.
+- `look` is where the knob was left: a look's name, or `["Gargantua", "Inferno", 0.67]` for
+  a blend of two neighbours. Remove it to follow the shader file again.
+- `fps` caps the frame rate. The geodesic pass is the cost, as in Ghostty.
+- `alpha` is the colour difference at which a bent pixel starts and finishes covering the
+  screen. Pixels the hole is not visibly moving are left alone, so they stay live.
+
+A second session gets the top-left corner; their fields add up. To see what the helper is
+shading:
+
+```sh
+touch ~/.cache/blackhole-instrument/overlay-debug      # red wash over each hole's region; restart the overlay
+rm ~/.cache/blackhole-instrument/overlay-debug
+```
+
+Limits, and what has and has not been checked (one Mac, macOS 27.2, a 5K display):
+
+- **Checked:** a hole follows a growing transcript within a couple of seconds; a session
+  ending hides the window and stops the capture; clicks pass through; the hole stays inside
+  the window it is given and follows it when it moves; it is hidden while another app is
+  in front; the heat colour, burn brightness and a flare, with `--demo`; the legend panel
+  draws above the hole and is not bent by it; the knob takes the mouse, morphs the disk
+  and saves its position.
+- **Not checked:** the hole over the real Claude window (the window tests used whichever
+  app was in front, through the `app` setting, a bundle id); hovering with a real pointer
+  and the click through to Tokenograph (the panel was forced up with `--legend-test`); the
+  knob in the Ghostty legend, which shows none (its helper would have to rewrite the shader
+  file and reload Ghostty, as the tuner does); a session started fresh in the app, as
+  opposed to resumed (if its process names no session id, the overlay falls back to the
+  newest terminal-less state file); `/clear` inside a desktop session; more than two holes;
+  a second display.
+- **Not measured:** the overlay's own GPU cost. The Mac it was built on was already at
+  80 to 90% GPU with Ghostty's holes on screen.
+- What is inside a hole's reach is a captured picture, one or two frames behind the real
+  screen. The pointer is not bent.
+- It uses OpenGL, which Apple deprecated in 2018 and still ships. If a future macOS drops
+  it, the shader needs translating to Metal, as Ghostty does internally.
 
 ## Drive it by hand
 
@@ -223,6 +359,7 @@ looks warm once cache health falls below about half. Lower `DISK_TEMP`, or raise
 | `scripts/switch.py` | Install and uninstall, with backups |
 | `preview/` | Browser preview and its small server |
 | `legend/` | The hover legend helper (Swift) and `build.sh` |
+| `overlay/` | The Claude desktop overlay (Swift) and `build.sh` |
 | `tests/` | `python3 -m unittest discover -s tests` |
 
 ## Credits and licence
