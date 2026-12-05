@@ -3,9 +3,15 @@
 The [Ghostty black hole](https://github.com/s0xDk/ghostty-blackhole), turned into an
 instrument for Claude Code. Upstream grows a black hole in your terminal as the context
 window fills. This fork keeps that and makes the accretion disk show what the session is
-doing right now, using numbers from [Tokenograph](https://github.com/AI-et-al/Tokenograph).
+doing right now. The numbers come from [Tokenograph](https://github.com/AI-et-al/Tokenograph),
+which reads the transcript the agent writes as it works.
 
-![The disk waking up, a cache rebuild flaring through it, and the cache warming back](docs/demo.gif)
+![A session coming back after two hours idle: the disk wakes, the expired cache is rebuilt in a flare, and the disk warms back to white](docs/session.gif)
+
+That is a real session, replayed: a prompt arrives after two hours idle, the prompt cache
+has expired and is rebuilt, and it warms back over the next few model calls. The waits
+between calls are shortened. The conversation it comes from is in
+[A real session](#a-real-session).
 
 | Read-out | What it measures | How it looks |
 |---|---|---|
@@ -13,10 +19,6 @@ doing right now, using numbers from [Tokenograph](https://github.com/AI-et-al/To
 | **Burn** | Output tokens per second | Disk brightness and spin. Idle is a dim, slow ember. |
 | **Heat** | Prompt-cache health | Disk colour: white-hot while the cache is hitting, amber after it is lost, warming back over the next few calls |
 | **Flare** | A cache rebuild or a compaction | A blue-white shock ring through the disk: outward for a rebuild, inward plus a pale shell for a compaction |
-
-![Idle, working, cache lost, and a rebuild flare](docs/states.jpg)
-
-Clockwise from top left: idle, working, a cache-rebuild flare, cache lost.
 
 On macOS there is also a hover legend: point at the hole for the live numbers, click to open
 the session in Tokenograph.
@@ -26,6 +28,143 @@ the session in Tokenograph.
 There is a port to the **Claude desktop app** as well (macOS): an overlay draws the same hole
 over the Claude window, one for each Code-tab session, with the same read-outs and the same
 hover legend. See [Claude desktop overlay (macOS)](#claude-desktop-overlay-macos).
+
+## Contents
+
+- [A real session](#a-real-session)
+- [Status](#status)
+- [Requirements](#requirements)
+- [Try it without installing anything](#try-it-without-installing-anything)
+- [Install](#install)
+- [Hover legend (macOS)](#hover-legend-macos)
+- [Claude desktop overlay (macOS)](#claude-desktop-overlay-macos)
+- [Drive it by hand](#drive-it-by-hand)
+- [How it works](#how-it-works)
+- [Tuning](#tuning)
+- [Known limits](#known-limits)
+- [Files](#files)
+- [Credits and licence](#credits-and-licence)
+
+## A real session
+
+Everything in this section comes from one conversation: the Claude Code session this
+instrument was built in, on 16 November 2026. It made 177 model calls and 270 tool calls,
+and its 1M-token window ended 59% full. The prompts and replies are quoted as written.
+
+It is a replay, not a recording. The session ran in the Claude desktop app before the
+overlay existed, so nobody saw this hole at the time. To make the pictures, the transcript
+was cut at each moment, the bridge derived the read-outs from what was left (the numbers
+`blackhole_instrument.py show` prints), and the browser preview drew them. The terminal
+behind the hole is real too, but from a different conversation: it is a screenshot of an
+unrelated Claude Code session in Ghostty, part-way through a smoke test, taken with the
+hole hidden.
+
+![Four moments from the session: working, a small rebuild, idle, and the cache expiring](docs/session.jpg)
+
+Top row: working, then a small rebuild eight seconds later. Bottom row: idle three hours on,
+then the first call after the cache expired.
+
+| Time | Fill | Output | Burn | Heat | Flare |
+|---|---|---|---|---|---|
+| 11:43:51 | 21% | 134 tok/s | 0.76 | 0.98 | |
+| 11:43:59 | 23% | 134 tok/s | 0.76 | 0.25 | Rebuild, 173,821 tokens |
+| 11:47:09 | 23% | 123 tok/s | 0.71 | 0.91 | |
+| 14:42:49 | 57% | Turn over | 0 | 0.99 | |
+| 16:49:08 | 57% | 132 tok/s | 0.75 | 0.00 | Rebuild, 574,645 tokens |
+| 16:50:00 | 58% | Turn over | 0 | 0.76 | |
+| 22 Nov, 16:58 | 59% | Turn over | 0 | 0.30 | Rebuild, 588,399 tokens |
+
+Heat is cache health: 1 is a cache that is hitting, 0 is a cache that is gone.
+
+**11:38, working.**
+
+> **Claude:** Which idea should I spike first?
+>
+> **Prompt:** Live instrument
+
+The other option was "Fleet sky". Claude then worked for 23 minutes:
+45 model calls and 73 tool calls. Five minutes in, the window held 206,085 tokens and
+output was running at 134 tokens a second. The hole is small and sits in its corner, and
+the disk is bright, white and spinning fast.
+
+**11:43:59, a rebuild in the middle of the work.** Nothing was typed. The next request
+found that the start of its window no longer matched the cache, and 173,821 tokens were
+computed again. Tokenograph could not name the cause (its words: "prefix changed: tool set,
+system prompt, or history edit") and prices the event at about $3.30 at API list price.
+Heat fell from 0.98 to 0.25 in one call and a flare went out through the disk. It was a
+small one, because the rebuild was 17% of the window. Heat then climbed back as each
+call hit the new cache: 0.47, 0.63, 0.74, 0.82, 0.87, 0.91. Three minutes later the disk
+was white again.
+
+**12:23, no colours.** This exchange is about the hole in a Ghostty tab that was open
+beside the session, a quarter of an hour after the instrument was first switched on:
+
+> **Prompt:** I'm watching the black hole carefully and I'm not seeing any colors yet that
+> would indicate the new tokenograph-bridge is in effect. can you tell?
+>
+> **Claude:** Yes, it's in effect. You're not seeing colour because your session's cache is
+> healthy, and I made the colour response too insensitive to show anything short of a
+> near-total cache loss. […] At 91% the disk is at about 12,400 K, which looks the same as
+> fully healthy. In practice you'd only see amber for two or three calls after a full cache
+> rebuild.
+
+Claude had read the bridge's state file for that tab: 115 tokens a second, shown as burn
+0.68, and cache health 0.91.
+
+> **Claude:** Retune the shader so cache health tints the disk much sooner?
+>
+> **Prompt:** Leave it
+
+It is still tuned that way. [Tuning](#tuning) says which dials change it.
+
+**14:42, turn over.**
+
+> **Prompt:** Write the brief
+>
+> **Claude:** The brief is written at docs/PORTING.md. It's uncommitted, so nothing has
+> gone to the public repo. […]
+
+By now the window held 574,004 tokens, so the hole is large. The turn has ended, so burn is
+0 and the disk is a dim, slow ember. The cache is still healthy (0.99), so the little light
+there is stays white.
+
+**16:48, back after the cache expired.** This is the animation at the top of the page.
+
+> **Prompt (15:24):** Commit the working tree changes with a sensible message.
+>
+> **Claude:** You've hit your 5-hour limit · resets 3:50pm (America/Chicago)
+>
+> **Prompt (16:48):** I hit my usage limit while you were working, but it has reset now.
+> Please continue from where you left off.
+
+The last model call had finished two hours and five minutes earlier, and the cache lives
+for one hour. The first request computed the whole window again: 574,645 tokens. Heat went
+to 0.00, the disk turned amber, and a larger flare went through it. As the following calls
+hit the rebuilt cache, heat came back to 0.51, 0.66 and 0.76, and then the turn ended.
+
+**Six days later.**
+
+> **Prompt:** Yes, it's back
+
+"It" is the black hole, which had gone missing from a Ghostty tab until a config reload.
+After 144 hours idle, this three-word reply cost another full rebuild: 588,399 tokens. The
+turn ended one call later with heat at 0.30, and that is where the transcript still stands:
+
+```sh
+$ ./blackhole_instrument.py show ~/.claude/projects/<project>/<session>.jsonl
+{
+  "tok_s": 138.32960477102068,
+  "heat": 0.30000000000000004,
+  "working": false,
+  "rebuilds": 3,
+  "compactions": 0,
+  "rebuild_frac": 0.588399,
+  "burn": 0.773
+}
+```
+
+`show` reports the output speed even when the turn is over. The live bridge sends burn 0
+whenever `working` is false.
 
 ## Status
 
@@ -275,6 +414,14 @@ In a Ghostty tab running the instrument shader:
 ./blackhole_instrument.py show ~/.claude/projects/<project>/<session>.jsonl   # the derived numbers
 ```
 
+`demo` and `set` send made-up values, so they show every read-out without waiting for a
+session to produce it. This clip was made the same way:
+
+![Made-up values: the disk waking up, a rebuild flare, and the cache warming back](docs/demo.gif)
+
+`show` is the one that reads a real session. [A real session](#a-real-session) has its
+output for the conversation described there.
+
 ## How it works
 
 A Ghostty custom shader has no inputs of its own. Upstream smuggles the context fill in
@@ -334,8 +481,10 @@ New tunables sit with the upstream ones at the top of `shader/blackhole-instrume
 Reload Ghostty's config after changing them.
 
 The colour response is deliberately quiet: with a hot base disk temperature, the disk only
-looks warm once cache health falls below about half. Lower `DISK_TEMP`, or raise
-`HEAT_COLD_K`, if you want smaller cache misses to show.
+looks warm once cache health falls below about half. In the [real session](#a-real-session)
+that meant a healthy 0.91 looked the same as 1.0, and amber showed only for the few calls
+after each rebuild. Lower `DISK_TEMP`, or raise `HEAT_COLD_K`, if you want smaller cache
+misses to show.
 
 ## Known limits
 
@@ -360,6 +509,7 @@ looks warm once cache health falls below about half. Lower `DISK_TEMP`, or raise
 | `preview/` | Browser preview and its small server |
 | `legend/` | The hover legend helper (Swift) and `build.sh` |
 | `overlay/` | The Claude desktop overlay (Swift) and `build.sh` |
+| `docs/` | The pictures on this page, and `PORTING.md`, the brief for porting to other harnesses |
 | `tests/` | `python3 -m unittest discover -s tests` |
 
 ## Credits and licence
