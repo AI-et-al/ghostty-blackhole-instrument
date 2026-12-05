@@ -1,3 +1,5 @@
 legend/.build/
 legend/BlackholeLegend.app/
 __pycache__/
+overlay/.build/
+overlay/BlackholeOverlay.app/

@@ -5,6 +5,7 @@
   scripts/switch.py on [--harness H] [--dry-run]     wire Ghostty and a harness (claude|agy|all)
   scripts/switch.py off [--harness H] [--dry-run]    undo what "on" did (one harness or all)
   scripts/switch.py restart-legend                   run the newest build of the hover legend
+  scripts/switch.py restart-overlay                  run the newest build of the Claude desktop overlay
 
 "on" works out what you already have and changes as little as it can (default harness: claude):
 
@@ -28,6 +29,8 @@
                      upstream tuner's shader), it is pointed at the instrument.
   Hover legend       If legend/build.sh has been run (macOS), the helper is
                      installed as a login item and started.
+  Desktop overlay    If overlay/build.sh has been run (macOS), the Claude desktop
+                     overlay is installed as a login item and started.
 
 Every file is backed up before its first change (a timestamped copy beside it)
 and what was done is written to ~/.config/blackhole-instrument/install.json, which is
@@ -55,6 +58,7 @@ HARNESSES = ("claude", "agy", "all")
 UPSTREAM_BRIDGE = "claude-token.py"
 UPSTREAM_SHADER = "blackhole.glsl"
 LEGEND_LABEL = "com.blackholeinstrument.legend"
+OVERLAY_LABEL = "com.blackholeinstrument.overlay"
 # a possibly quoted shell word ending in claude-token.py
 UPSTREAM_WORD = re.compile(r'"[^"\n]*claude-token\.py"|\'[^\'\n]*claude-token\.py\'|[^\s"\']*claude-token\.py')
 SHADER_LINE = re.compile(r"^\s*custom-shader\s*=\s*(.+?)\s*$")
@@ -73,6 +77,9 @@ class Paths:
         self.tuner_link = os.path.join(self.home, "ghostty-blackhole", "blackhole.glsl")
         self.legend_bin = os.path.join(root, "legend", "BlackholeLegend.app", "Contents", "MacOS", "BlackholeLegend")
         self.legend_plist = os.path.join(self.home, "Library", "LaunchAgents", LEGEND_LABEL + ".plist")
+        self.overlay_bin = os.path.join(root, "overlay", "BlackholeOverlay.app", "Contents", "MacOS", "BlackholeOverlay")
+        self.overlay_plist = os.path.join(self.home, "Library", "LaunchAgents", OVERLAY_LABEL + ".plist")
+        self.overlay_log = os.path.join(self.home, ".cache", "blackhole-instrument", "overlay.log")
 
     def ghostty_config(self):
         candidates = [os.path.join(self.home, ".config", "ghostty", "config"),
@@ -111,6 +118,29 @@ class Paths:
 </dict>
 </plist>
 """ % (LEGEND_LABEL, self.legend_bin, self.shader)
+
+    def overlay_plist_text(self):
+        # Not --verbose: that prints a line a second for as long as a hole is up.
+        return """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>%s</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>%s</string>
+    <string>--shader</string>
+    <string>%s</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardOutPath</key><string>%s</string>
+  <key>StandardErrorPath</key><string>%s</string>
+</dict>
+</plist>
+""" % (OVERLAY_LABEL, self.overlay_bin, self.shader, self.overlay_log, self.overlay_log)
 
 
 def read(path):
@@ -385,7 +415,7 @@ def agy_off(p, run, record):
     run.write(p.agy_hooks, dump_agy_hooks(hooks, original, trail), "Antigravity hooks")
 
 
-# ------------------------------------------------------- tuner and legend --
+# ---------------------------------------------- tuner, legend and overlay --
 def tuner_on(p, run, record):
     if not os.path.islink(p.tuner_link):
         return record
@@ -413,8 +443,12 @@ def launchctl(*args):
     return subprocess.run(("launchctl",) + args, capture_output=True, text=True).returncode
 
 
+def agent_loaded(label):
+    return sys.platform == "darwin" and launchctl("print", "gui/%d/%s" % (os.getuid(), label)) == 0
+
+
 def legend_running():
-    return sys.platform == "darwin" and launchctl("print", "gui/%d/%s" % (os.getuid(), LEGEND_LABEL)) == 0
+    return agent_loaded(LEGEND_LABEL)
 
 
 def legend_on(p, run, record):
@@ -447,6 +481,44 @@ def legend_off(p, run, record):
     os.remove(p.legend_plist)
 
 
+def overlay_running():
+    return agent_loaded(OVERLAY_LABEL)
+
+
+def overlay_on(p, run, record):
+    """The Claude desktop overlay as a login item. Started by hand (open ...app) it
+    does not come back after the Mac restarts, and nothing says that it is gone."""
+    if sys.platform != "darwin":
+        return record
+    if not os.path.isfile(p.overlay_bin):
+        run.note("desktop overlay (not built; run overlay/build.sh, then switch.py on again)")
+        return record
+    text = p.overlay_plist_text()
+    if os.path.isfile(p.overlay_plist) and read(p.overlay_plist) == text and (not run.launchd or overlay_running()):
+        run.note("desktop overlay (already done)")
+        return True
+    run.write(p.overlay_plist, text, "desktop overlay (starts at login)")
+    if not run.dry and run.launchd:
+        domain = "gui/%d" % os.getuid()
+        os.makedirs(os.path.dirname(p.overlay_log), exist_ok=True)
+        launchctl("bootout", domain + "/" + OVERLAY_LABEL)
+        # one started by hand would draw a second hole on top of the login item's
+        subprocess.run(["pkill", "-x", "BlackholeOverlay"], capture_output=True)
+        launchctl("bootstrap", domain, p.overlay_plist)
+    return True
+
+
+def overlay_off(p, run, record):
+    if not os.path.isfile(p.overlay_plist):
+        return
+    run.changed.append("desktop overlay")
+    if run.dry:
+        return
+    if run.launchd:
+        launchctl("bootout", "gui/%d/%s" % (os.getuid(), OVERLAY_LABEL))
+    os.remove(p.overlay_plist)
+
+
 # -------------------------------------------------------------------- run --
 def load_manifest(p):
     try:
@@ -465,6 +537,7 @@ def switch_on(p, run, harness="claude"):
         m["agy"] = agy_on(p, run, m.get("agy"))
     m["tuner"] = tuner_on(p, run, m.get("tuner"))
     m["legend"] = legend_on(p, run, m.get("legend"))
+    m["overlay"] = overlay_on(p, run, m.get("overlay"))
     if not run.dry:
         os.makedirs(os.path.dirname(p.manifest), exist_ok=True)
         with open(p.manifest, "w") as f:
@@ -494,6 +567,7 @@ def switch_off(p, run, harness=None):
         ghostty_off(p, run, m.get("ghostty"))
         tuner_off(p, run, m.get("tuner"))
         legend_off(p, run, m.get("legend"))
+        overlay_off(p, run, m.get("overlay"))
         if not run.dry and os.path.isfile(p.manifest):
             os.remove(p.manifest)
     elif not run.dry:
@@ -544,11 +618,14 @@ def status(p):
     print("tuner edits         ", "instrument" if link == p.shader else "upstream" if link else "no tuner found")
     print("hover legend        ", "running" if legend_running() else
           "installed, not running" if os.path.isfile(p.legend_plist) else "off")
+    print("desktop overlay     ", "running" if overlay_running() else
+          "installed, not running" if os.path.isfile(p.overlay_plist) else
+          "built, not a login item (run: scripts/switch.py on)" if os.path.isfile(p.overlay_bin) else "off")
     print("install record      ", p.manifest if os.path.isfile(p.manifest) else "none")
 
 
 def main(argv):
-    if not argv or argv[0] not in ("on", "off", "status", "restart-legend"):
+    if not argv or argv[0] not in ("on", "off", "status", "restart-legend", "restart-overlay"):
         print(__doc__.strip())
         return 2
     p = Paths()
@@ -561,6 +638,13 @@ def main(argv):
             return 1
         rc = launchctl("kickstart", "-k", "gui/%d/%s" % (os.getuid(), LEGEND_LABEL))
         print("hover legend restarted" if rc == 0 else "could not restart the hover legend")
+        return rc
+    if argv[0] == "restart-overlay":
+        if not overlay_running():
+            print("The desktop overlay is not installed; run overlay/build.sh, then: scripts/switch.py on")
+            return 1
+        rc = launchctl("kickstart", "-k", "gui/%d/%s" % (os.getuid(), OVERLAY_LABEL))
+        print("desktop overlay restarted" if rc == 0 else "could not restart the desktop overlay")
         return rc
     ap = argparse.ArgumentParser(prog="scripts/switch.py " + argv[0])
     ap.add_argument("--dry-run", action="store_true")

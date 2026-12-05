@@ -14,10 +14,12 @@ struct LegendContent: Equatable {
     var rows: [LegendRow] = []
     var footer: String = ""
     var action: String = ""      // the click target's label; empty = nothing to click
+    var knob: KnobSpec? = nil    // a rotary control under the read-outs; nil = none
 }
 
 final class LegendModel: ObservableObject {
     @Published var content = LegendContent()
+    let knob = KnobControl()
 }
 
 struct LegendView: View {
@@ -52,6 +54,18 @@ struct LegendView: View {
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
             }
+            if let knob = model.content.knob {
+                Divider()
+                HStack(spacing: 12) {
+                    KnobHost(control: model.knob, spec: knob).frame(width: 60, height: 60)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(knob.title).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                        Text(knob.caption).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                        Text("Turn it, or scroll on it").font(.system(size: 10)).foregroundStyle(.tertiary)
+                    }
+                    .frame(width: 176, alignment: .leading)      // fixed, so the panel does not twitch as the caption changes
+                }
+            }
             if !model.content.action.isEmpty {
                 Divider()
                 HStack(spacing: 6) {
@@ -74,7 +88,14 @@ struct LegendView: View {
 /// so the terminal keeps the keyboard.
 private final class ClickCatcher: NSView {
     var onClick: (() -> Void)?
-    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    /// The one view inside the panel that handles the mouse itself (the knob).
+    weak var interactive: NSView?
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard frame.contains(point) else { return nil }
+        if let v = interactive, v.window != nil, let from = superview,
+           v.convert(v.bounds, to: self).contains(convert(point, from: from)) { return v }
+        return self
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
@@ -87,13 +108,18 @@ private final class ClickCatcher: NSView {
 final class LegendPanel {
     let model = LegendModel()
     var onClick: (() -> Void)?
+    /// (value, finished) as the knob turns; see KnobControl.
+    var onKnob: ((Double, Bool) -> Void)?
+    /// The knob is being turned: keep the panel up even if the pointer strays off it.
+    var isInteracting: Bool { model.knob.dragging }
     private let panel: NSPanel
     private let host: NSHostingView<LegendView>
 
-    init() {
+    /// `level` is for the desktop overlay, whose own window sits far above `.floating`.
+    init(level: NSWindow.Level = .floating) {
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: true)
-        panel.level = .floating
+        panel.level = level
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -121,6 +147,8 @@ final class LegendPanel {
         ])
         let catcher = ClickCatcher()
         catcher.onClick = { [weak self] in self?.onClick?() }
+        catcher.interactive = model.knob
+        model.knob.onChange = { [weak self] value, finished in self?.onKnob?(value, finished) }
         blur.translatesAutoresizingMaskIntoConstraints = false
         catcher.addSubview(blur)
         NSLayoutConstraint.activate([

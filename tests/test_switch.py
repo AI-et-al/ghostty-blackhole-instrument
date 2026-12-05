@@ -242,6 +242,35 @@ class Extras(unittest.TestCase):
         h.off()
         self.assertFalse(os.path.exists(h.p.legend_plist))
 
+    @unittest.skipUnless(sys.platform == "darwin", "the desktop overlay is macOS only")
+    def test_overlay_login_item_is_written_only_when_built(self):
+        # Started by hand, the overlay was gone after the first restart of the Mac.
+        h = Home()
+        h.on()
+        self.assertFalse(os.path.exists(h.p.overlay_plist))
+        h.put(h.p.overlay_bin, "")
+        run = h.on()
+        plist = h.get(h.p.overlay_plist)
+        self.assertIn(h.p.overlay_bin, plist)
+        self.assertIn(switch.OVERLAY_LABEL, plist)
+        self.assertIn("<key>RunAtLoad</key><true/>", plist)
+        self.assertIn(h.p.shader, plist)
+        self.assertNotIn("--verbose", plist)       # a line a second, for ever, into the log
+        self.assertTrue(any("desktop overlay" in c for c in run.changed))
+        self.assertTrue(json.loads(h.get(h.p.manifest))["overlay"])
+        again = h.on()
+        self.assertFalse(any("desktop overlay" in c for c in again.changed))
+        h.off()
+        self.assertFalse(os.path.exists(h.p.overlay_plist))
+
+    @unittest.skipUnless(sys.platform == "darwin", "the desktop overlay is macOS only")
+    def test_overlay_login_item_stays_while_one_harness_is_still_on(self):
+        h = Home()
+        h.put(h.p.overlay_bin, "")
+        h.on(harness="all")
+        h.off(harness="agy")
+        self.assertTrue(os.path.exists(h.p.overlay_plist))
+
 
 class Antigravity(unittest.TestCase):
     def test_agy_on_from_nothing_then_off_leaves_claude_untouched(self):
