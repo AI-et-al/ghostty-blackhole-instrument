@@ -17,6 +17,7 @@ struct Options {
     var onlyPinned = false
     var legendTest = false
     var knobTest = false
+    var menuTest = false
 
     static func parse(_ argv: [String]) -> Options {
         var o = Options()
@@ -32,6 +33,7 @@ struct Options {
             case "--only-pinned": o.onlyPinned = true
             case "--legend-test": o.legendTest = true    // show the hover legend without a pointer on the hole
             case "--knob-test": o.legendTest = true; o.knobTest = true   // and then turn its knob
+            case "--menu-test": o.menuTest = true        // after a few seconds, print what the menu bar menu would show
             case "--demo": o.demo = true
             case "--verbose": o.verbose = true
             default:
@@ -68,6 +70,10 @@ struct Options {
 
 /// ~/.config/blackhole-instrument/overlay.json, all keys optional. See the README.
 struct Config {
+    /// The switch. Off: no hole, no screen capture, no looking for sessions.
+    var enabled = true
+    var menuBar = true                                // the switch as a menu bar icon
+    var shortcut = true                               // and as a system-wide key, HotKey.label
     /// "window": the hole lives inside the Claude window, as it lives inside a terminal.
     /// "display": it has the whole screen.
     var surface = "window"
@@ -84,6 +90,9 @@ struct Config {
     static func load(_ path: String) -> Config {
         var c = Config()
         let j = readJSON(path) ?? [:]
+        if let v = j["enabled"] as? Bool { c.enabled = v }
+        if let v = j["menu_bar"] as? Bool { c.menuBar = v }
+        if let v = j["shortcut"] as? Bool { c.shortcut = v }
         if let v = j["surface"] as? String, v == "window" || v == "display" { c.surface = v }
         if let v = j["only_when_active"] as? Bool { c.onlyWhenActive = v }
         // A display is not a window: there the hole may roam further and the Dock strip is all that is kept clear.
@@ -175,6 +184,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var lookAt = 0.0                  // the knob's position in `looks`
     var knobWorks = false
     var knobTestAt: Double?
+    let statusMenu = StatusMenu()
+    let hotKey = HotKey()
+    var hotKeyRefused = false
+    var lastDebug = 0.0
 
     init(options: Options) {
         self.options = options
@@ -199,11 +212,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.captureRetryAt = CACurrentMediaTime() + 5
         }
         store.log = { [weak self] s in self?.log(s) }
+        statusMenu.isOn = { [weak self] in self?.config.enabled ?? true }
+        statusMenu.tracked = { [weak self] in self?.trackedLines() ?? [] }
+        statusMenu.onToggle = { [weak self] in self?.toggle() }
+        statusMenu.onOpen = { [weak self] id in self?.store.openPanel(id) }
+        hotKey.onPress = { [weak self] in self?.toggle() }
+        applySwitch()
+        if !config.enabled { log("switched off (\"enabled\": false in \(options.config))") }
         // React to an app switch at once, not at the next tick.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
                                                           object: nil, queue: .main) { [weak self] _ in self?.step() }
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in self?.step() }
         RunLoop.main.add(timer, forMode: .common)
+        if options.menuTest {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.log(self?.statusMenu.describe() ?? "") }
+        }
         if let q = options.quitAfter {
             DispatchQueue.main.asyncAfter(deadline: .now() + q) { NSApp.terminate(nil) }
         }
@@ -215,20 +238,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Twenty times a second: cheap, and what keeps the hole glued to a window being dragged.
     func step() {
         let now = CACurrentMediaTime()
+        // Two stats, twice a second: what makes a switch flipped from outside
+        // (scripts/switch.py overlay off, or an edit to the file) take at once.
+        if now - lastFileCheck > 0.5 {
+            lastFileCheck = now
+            if mtime(options.shader) != shaderStamp || mtime(options.config) != configStamp {
+                let was = config.enabled
+                loadShader()
+                if was != config.enabled { log(config.enabled ? "switched on" : "switched off") }
+            }
+        }
+        guard config.enabled else {
+            if visible { hide() }
+            return
+        }
         if now - lastPoll >= 0.25 {
             lastPoll = now
             store.poll()
             scene.update { $0.holes = self.store.holes }
         }
-        if now - lastFileCheck > 2 {
-            lastFileCheck = now
-            if mtime(options.shader) != shaderStamp || mtime(options.config) != configStamp { loadShader() }
+        if now - lastDebug > 2 {
+            lastDebug = now
             if options.verbose, visible, let layer {
                 let st = scene.snapshot()
                 debug("\(st.holes.count) hole(s), \((layer.framesDrawn - lastFrames) / 2) fps, capture \(capture.take() == nil ? "waiting" : "live"), "
                       + "surface \(Int(st.surface.width)) x \(Int(st.surface.height)) px at \(Int(st.surface.minX)),\(Int(st.surface.minY))")
                 lastFrames = layer.framesDrawn
-                for h in st.holes { debug("  \(h.id.prefix(8)) corner \(h.slot) fill \(Int(h.fillCur * 100))%") }
+                for h in st.holes { debug("  \(h.id.prefix(8)) corner \(h.slot) fill \(Int(h.fillCur * 100))% \"\(store.sessions[h.id]?.label ?? "")\"") }
             }
         }
         guard !store.holes.isEmpty, let place = surface() else {
@@ -278,6 +314,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         layer?.alphaBand = config.alpha
         layer?.minInterval = config.fps >= 119 ? 0 : 1.0 / config.fps
         layer?.setShader(prepared.body)
+        applySwitch()
+    }
+
+    // --------------------------------------------------------------- switch --
+
+    /// Make the menu bar icon and the shortcut match the settings.
+    func applySwitch() {
+        statusMenu.setPresent(config.menuBar)
+        if config.shortcut {
+            if !hotKey.isRegistered, !hotKeyRefused, !hotKey.register() {
+                hotKeyRefused = true                    // say it once, not twice a second
+                log("could not take \(HotKey.label) for the switch; something else has it")
+            }
+        } else {
+            hotKey.unregister()
+            hotKeyRefused = false
+        }
+        statusMenu.shortcutShown = hotKey.isRegistered
+        statusMenu.refresh()
+    }
+
+    /// Flip the switch and write it down, so that it is still where it was left after
+    /// a restart. Off hides the hole and stops the screen capture at once.
+    func toggle() {
+        config.enabled.toggle()
+        if save("enabled", config.enabled) { configStamp = mtime(options.config) }     // our own edit: nothing to reload
+        log(config.enabled ? "switched on" : "switched off")
+        statusMenu.refresh()
+        lastPoll = 0                                    // back on: look for sessions now, not in a moment
+        step()
+    }
+
+    /// The menu's "Tracking" list: every session that has a hole, and where the hole is.
+    func trackedLines() -> [TrackedLine] {
+        store.sessions.values.filter { $0.goneAt == nil && $0.frame != nil }.sorted { $0.appearedAt < $1.appearedAt }.map { s in
+            let fill = Int((Double(s.frame?.fill ?? 0) / 250 * 100).rounded())
+            let down = config.surface == "display" && s.slot & 2 == 2
+            let corner = (down ? "bottom " : "top ") + (s.slot & 1 == 1 ? "left" : "right")
+            var name = s.label
+            // The folder too, unless the title already says it.
+            if let folder = s.name?.folder, !name.localizedCaseInsensitiveContains(folder) { name += " (\(folder))" }
+            return TrackedLine(id: s.id, name: name, detail: "\(fill)% of context · \(corner)", canOpen: s.transcript != nil)
+        }
+    }
+
+    /// Set one key in overlay.json, leaving the others as they are.
+    @discardableResult
+    func save(_ key: String, _ value: Any) -> Bool {
+        var json = readJSON(options.config) ?? [:]
+        json[key] = value
+        guard let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) else { return false }
+        let url = URL(fileURLWithPath: options.config)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if (try? data.write(to: url, options: .atomic)) != nil { return true }
+        log("could not save \(key) to \(options.config)")
+        return false
     }
 
     // ----------------------------------------------------------------- look --
@@ -296,18 +388,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lookAt = min(max(value, 0), Double(max(looks.count - 1, 0)))
         scene.update { $0.look = Looks.blend(self.looks, at: self.lookAt) }
         guard finished else { return }
-        var json = readJSON(options.config) ?? [:]
         let lo = Int(lookAt.rounded(.down)), f = lookAt - Double(lo)
-        if f < 0.005 || lo + 1 >= looks.count { json["look"] = looks[lo].name }
-        else { json["look"] = [looks[lo].name, looks[lo + 1].name, (f * 100).rounded() / 100] as [Any] }
-        guard let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) else { return }
-        let url = URL(fileURLWithPath: options.config)
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if (try? data.write(to: url, options: .atomic)) != nil {
+        let look: Any = f < 0.005 || lo + 1 >= looks.count ? looks[lo].name
+            : [looks[lo].name, looks[lo + 1].name, (f * 100).rounded() / 100] as [Any]
+        if save("look", look) {
             configStamp = mtime(options.config)         // our own edit: nothing to reload
             debug("look: \(KnobSpec(title: "", labels: looks.map { $0.name }, value: lookAt).caption)")
-        } else {
-            log("could not save the look to \(options.config)")
         }
     }
 
@@ -432,6 +518,16 @@ if CommandLine.arguments.contains("--wire") {
         return ["cursor": Wire.cursorBytes(f), "palette": Wire.paletteBytes(f).map { [$0.slot] + $0.bytes }]
     }
     FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: out))
+    exit(0)
+}
+
+// --titles <records folder> <session id>...: the names the menu and the legend would
+// show for those sessions, as JSON. tests/test_overlay.py runs it on made-up records.
+if let at = CommandLine.arguments.firstIndex(of: "--titles"), at + 1 < CommandLine.arguments.count {
+    let ids = Set(CommandLine.arguments[(at + 2)...].map { $0.lowercased() })
+    let found = SessionTitles(root: CommandLine.arguments[at + 1]).lookup(ids)
+    let out = found.mapValues { ["title": $0.title, "folder": $0.folder ?? NSNull()] as [String: Any] }
+    FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]))
     exit(0)
 }
 

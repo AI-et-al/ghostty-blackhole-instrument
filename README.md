@@ -320,6 +320,7 @@ screen is no longer being captured.
 overlay/build.sh                                          # builds overlay/BlackholeOverlay.app
 scripts/switch.py on                                      # installs it as a login item and starts it
 scripts/switch.py restart-overlay                         # after a rebuild, or after granting the permission
+scripts/switch.py overlay off                             # hide the hole (on, toggle); see "The switch" below
 overlay/.build/release/BlackholeOverlay --demo --verbose  # a made-up session, to look at it now
 ```
 
@@ -342,8 +343,24 @@ status` shows it and `scripts/switch.py off` removes it. `pkill -x BlackholeOver
 it until the next login or `scripts/switch.py restart-overlay` (it exits cleanly, so launchd
 leaves it stopped; a crash is restarted).
 
+**The switch.** The overlay puts an icon in the menu bar: a filled ring while the hole is
+allowed to show, a dashed one while it is switched off. Its menu has **Show Black Hole**,
+and Control-Option-Command-B flips the same switch from anywhere. So does
+`scripts/switch.py overlay off` (or `on`, or `toggle`), which takes effect within a second.
+Off means no hole, no screen capture (so the recording indicator goes too) and no looking
+for sessions; the helper stays running, idle, so switching back on needs no new permission.
+The switch is `enabled` in the settings file, so it is still where you left it after a
+restart. It is the overlay's alone: Ghostty's holes are not touched.
+
+**Whose hole it is.** There is a hole for every Code-tab session that is running, not for
+the one on screen, so a hole can belong to a session you are not looking at. The menu
+lists each session being tracked, by the title it has in the app's sidebar, with its
+context fill and the corner its hole lives in; choosing one opens it in Tokenograph. The
+hover legend carries the same title at its top.
+
 **Hover legend.** Hold the pointer on the hole and the same panel the Ghostty legend shows
-appears, with that session's live numbers; one click opens it in Tokenograph. The panel is
+appears, headed by the session's title, with that session's live numbers; one click opens
+it in Tokenograph. The panel is
 the Ghostty helper's own (`legend/Sources/BlackholeLegend/Panel.swift` is shared), but the
 overlay needs none of that helper's detective work: it drew the hole, so it knows where it is.
 
@@ -359,9 +376,14 @@ shader's `DiskLook` from uniforms.
 
 How it finds sessions and numbers:
 
-- A Code-tab session is a `claude` process the desktop app starts from its own copy under
-  `~/Library/Application Support/Claude/claude-code/`, with no terminal. The overlay looks
-  for those every two seconds and takes the session id from `--resume` / `--session-id`.
+- A Code-tab session is a `claude` process the desktop app starts from one of its own
+  copies under `~/Library/Application Support/Claude/` (`claude-code/`, and since late 2026
+  `claude-code-fixed/` as well), with no terminal. The overlay looks for those every two
+  seconds and takes the session id from `--resume` / `--session-id`.
+- A session's title and folder come from the app's own record of it, the file under
+  `~/Library/Application Support/Claude/claude-code-sessions/` whose `cliSessionId` is that
+  id. A session with no record (one pinned from a terminal, say) is called by the start of
+  its id.
 - Claude Code's hooks fire for these sessions too, so the bridge already keeps a state file
   for each. What is missing is the status line, which is what refreshes fill, burn and heat
   in a terminal. The overlay does that part: when a session's transcript changes it runs
@@ -380,10 +402,15 @@ Settings live in `~/.config/blackhole-instrument/overlay.json`, read again whene
 changes. All keys are optional; these are the defaults:
 
 ```json
-{"surface": "window", "only_when_active": true, "size_scale": 0.6, "lens_reach": 4,
+{"enabled": true, "menu_bar": true, "shortcut": true,
+ "surface": "window", "only_when_active": true, "size_scale": 0.6, "lens_reach": 4,
  "tunables": {"TOKEN_REACH": 0.45},
  "fps": 60, "alpha": [0.012, 0.06], "max_holes": 6}
 ```
+
+- `enabled` is the switch. `menu_bar: false` takes the icon out of the menu bar and
+  `shortcut: false` gives Control-Option-Command-B back; `scripts/switch.py overlay on|off`
+  works either way.
 
 - `size_scale` multiplies `HOLE_RADIUS`. Chat text is harder to read bent than terminal
   output, so the hole is somewhat smaller here than in Ghostty: at 0.6 a session at 59%
@@ -416,8 +443,11 @@ Limits, and what has and has not been checked (one Mac, macOS 27.2, a 5K display
   the window it is given and follows it when it moves; it is hidden while another app is
   in front; the heat colour, burn brightness and a flare, with `--demo`; the legend panel
   draws above the hole and is not bent by it; the knob takes the mouse, morphs the disk
-  and saves its position.
-- **Not checked:** the hole over the real Claude window (the window tests used whichever
+  and saves its position; the switch from `scripts/switch.py overlay off`, from the
+  shortcut and from the settings file, and that it is remembered; the menu's list of
+  sessions against three real ones (with `--menu-test`, which prints the menu).
+- **Not checked:** the menu bar icon and its menu with a real pointer; the title at the top
+  of the hover legend; the hole over the real Claude window (the window tests used whichever
   app was in front, through the `app` setting, a bundle id); hovering with a real pointer
   and the click through to Tokenograph (the panel was forced up with `--legend-test`); the
   knob in the Ghostty legend, which shows none (its helper would have to rewrite the shader

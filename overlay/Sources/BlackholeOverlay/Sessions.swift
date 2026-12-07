@@ -15,6 +15,7 @@ final class Session {
     var transcript: String?
     var tty: String?
     var info: [String: Any] = [:]         // the bridge's state file, for the hover legend
+    var name: SessionName?                // what the desktop app calls it, once found
     var stateStamp: Date?
     var sawState = false
     var tickedStamp: String?
@@ -50,6 +51,12 @@ final class Session {
         frame = f
     }
 
+    /// What to call this session where a person reads it: the legend and the menu.
+    var label: String {
+        if id == "demo" { return "Demo session" }
+        return name?.title ?? "Session " + id.prefix(8)
+    }
+
     var hole: HoleState? {
         guard let f = frame else { return nil }
         var h = HoleState(id: id, slot: slot, t0: appearedAt, phase: phase)
@@ -64,9 +71,9 @@ final class Session {
 /// Finds the Claude desktop sessions that are running, keeps their instrument state
 /// fresh by running the bridge, and reads the frames back.
 ///
-/// A Code-tab session is a `claude` process that the desktop app starts from its own
-/// bundled copy under ~/Library/Application Support/Claude/claude-code/, with no
-/// terminal. Claude Code's hooks still fire for it, so the bridge already writes a
+/// A Code-tab session is a `claude` process that the desktop app starts from one of
+/// its own bundled copies under ~/Library/Application Support/Claude/ (claude-code/,
+/// claude-code-fixed/, ...), with no terminal. Claude Code's hooks still fire for it, so the bridge already writes a
 /// state file, but nothing refreshes context fill, burn or heat: in a terminal that is
 /// the status line's job, and the desktop app has none. This class does that part.
 final class SessionStore {
@@ -81,6 +88,9 @@ final class SessionStore {
     private let pinned: [String]
     private let scanDesktop: Bool
     private var demoStart = 0.0
+    private let titles = SessionTitles()
+    private var naming = false
+    private var lastNaming = 0.0
 
     init(bridge: String, maxHoles: Int, demo: Bool, pinned: [String], scanDesktop: Bool) {
         self.scanDesktop = scanDesktop
@@ -108,6 +118,7 @@ final class SessionStore {
             }
         }
         for s in sessions.values where s.goneAt == nil && s.id != "demo" { refresh(s, now) }
+        nameSessions(now)
         for (id, s) in sessions { if let g = s.goneAt, now - g > 1.0 { sessions[id] = nil } }
     }
 
@@ -117,7 +128,8 @@ final class SessionStore {
     /// of those processes do not name a session on their command line.
     static func scanProcesses() -> (named: [String], unnamed: Int) {
         let out = run("/bin/ps", ["-axww", "-o", "pid=,command="]) ?? ""
-        let prefix = NSHomeDirectory() + "/Library/Application Support/Claude/claude-code/"
+        // .../Claude/claude-code/<version>/..., and since late 2026 also .../Claude/claude-code-fixed/a/...
+        let prefix = NSHomeDirectory() + "/Library/Application Support/Claude/claude-code"
         let re = try! NSRegularExpression(pattern: "--(?:resume|session-id)[= ]([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})")
         var named: [String] = [], unnamed = 0
         for line in out.split(separator: "\n") {
@@ -163,6 +175,23 @@ final class SessionStore {
         for (id, s) in sessions where id != "demo" && !live.contains(id) && s.goneAt == nil {
             s.goneAt = now
             log("session \(id.prefix(8)) ended")
+        }
+    }
+
+    /// Titles change (the app renames a session once it knows what it is about), so
+    /// they are looked up again every few seconds, off the main thread.
+    private func nameSessions(_ now: Double) {
+        guard !naming, now - lastNaming > 3 else { return }
+        let ids = Set(sessions.values.filter { $0.goneAt == nil && $0.id != "demo" }.map { $0.id })
+        guard !ids.isEmpty else { return }
+        lastNaming = now
+        naming = true
+        DispatchQueue.global(qos: .utility).async {
+            let found = self.titles.lookup(ids)
+            DispatchQueue.main.async {
+                self.naming = false
+                for (id, name) in found { self.sessions[id]?.name = name }
+            }
         }
     }
 

@@ -67,3 +67,39 @@ class OverlayWire(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(BINARY, "overlay not built")
+class OverlayTitles(unittest.TestCase):
+    """A hole is drawn per running session, so the menu and the legend have to say
+    whose it is. The names come from the desktop app's own session records."""
+
+    def names(self, records, *ids):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            folder = os.path.join(root, "account", "org")
+            os.makedirs(folder)
+            for i, record in enumerate(records):
+                with open(os.path.join(folder, "local_%d.json" % i), "w") as f:
+                    json.dump(record, f)
+            with open(os.path.join(folder, "local_broken.json"), "w") as f:
+                f.write("{not json")
+            r = subprocess.run([BINARY, "--titles", root] + list(ids), capture_output=True, text=True, timeout=20)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return json.loads(r.stdout)
+
+    def test_title_and_folder_come_from_the_session_record(self):
+        a, b, c = ("11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222",
+                   "33333333-3333-3333-3333-333333333333")
+        got = self.names([
+            {"cliSessionId": a, "title": "Fix the login bug", "cwd": "/Users/x/Projects/webapp"},
+            {"cliSessionId": b, "title": "On/off toggle switch",
+             "cwd": "/Users/x/Library/Application Support/Claude/scratch-workspaces/u/v/scratch-2026-12-07-8ca87f"},
+            {"cliSessionId": c, "title": "", "cwd": "/Users/x/Projects/untitled-thing"},
+            {"cliSessionId": "44444444-4444-4444-4444-444444444444", "title": "Someone else"},
+        ], a, b.upper(), c, "55555555-5555-5555-5555-555555555555")
+        self.assertEqual(got, {
+            a: {"title": "Fix the login bug", "folder": "webapp"},
+            b: {"title": "On/off toggle switch", "folder": None},       # a scratch folder's name says nothing
+            c: {"title": "untitled-thing", "folder": None},             # no title yet: the folder stands in
+        })
