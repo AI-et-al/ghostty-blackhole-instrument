@@ -319,6 +319,7 @@ only while Claude is the frontmost app; switch to anything else and it is gone, 
 screen is no longer being captured.
 
 ```sh
+scripts/signing-identity.sh                               # once, optional: keeps the permission across rebuilds (below)
 overlay/build.sh                                          # builds overlay/BlackholeOverlay.app
 scripts/switch.py on                                      # installs it as a login item and starts it
 scripts/switch.py restart-overlay                         # after a rebuild, or after granting the permission
@@ -337,8 +338,22 @@ binary from a terminal, or from a Claude session, and that is the terminal or Cl
 probably already has it: the hole appears and BlackholeOverlay itself has been allowed
 nothing. That is how the first version seemed fine for a day and then was gone after a
 restart of the Mac: it had been started by hand, so nothing started it again, and the login
-item that now does is judged on its own name. `overlay/build.sh` changes the ad-hoc
-signature, so macOS asks again after each rebuild.
+item that now does is judged on its own name.
+
+macOS gives the permission to a signature, not to a name. Signed ad hoc, every build is a
+different app as far as macOS can tell: after a rebuild the switch in System Settings still
+shows on, the overlay is refused anyway, and switching it off and on again does not help.
+The way out is `tccutil reset ScreenCapture com.blackholeinstrument.overlay`, then allow it
+again and restart it.
+
+`scripts/signing-identity.sh` ends that. Run once, it puts a self-signed code-signing
+certificate ("Blackhole Instrument Local Signing") in your login keychain, and
+`overlay/build.sh` signs with it whenever it is there. Each build is then the same app to
+macOS (the bundle id plus that certificate), and the permission stays. The first build
+signed this way still needs the reset and one fresh grant, because it is not the app the
+old grant was given to. The certificate vouches for nothing, and no Mac trusts it, yours
+included; to remove it, delete it and its private key in Keychain Access, and the build
+goes back to ad hoc.
 
 The login item is the LaunchAgent `com.blackholeinstrument.overlay`; `scripts/switch.py
 status` shows it and `scripts/switch.py off` removes it. `pkill -x BlackholeOverlay` stops
@@ -460,7 +475,9 @@ Limits, and what has and has not been checked (one Mac, macOS 27.2, a 5K display
   and saves its position; the switch from `scripts/switch.py overlay off`, from the
   shortcut and from the settings file, and that it is remembered; the menu's list of
   sessions against three real ones (with `--menu-test`, which prints the menu); that the
-  session marked in view is the one the app's records say was focused last.
+  session marked in view is the one the app's records say was focused last; that a build
+  signed with the fixed certificate keeps its Screen Recording permission (two rebuilds
+  with different binaries, each restarted under launchd and not refused).
 - **Not checked:** the menu bar icon and its menu with a real pointer; the title at the top
   of the hover legend; the hole changing hands on screen as the session in view changes; the hole over the real Claude window (the window tests used whichever
   app was in front, through the `app` setting, a bundle id); hovering with a real pointer
