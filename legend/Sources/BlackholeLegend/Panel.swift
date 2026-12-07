@@ -11,6 +11,8 @@ struct LegendRow: Equatable, Identifiable {
 }
 
 struct LegendContent: Equatable {
+    var title: String = ""       // whose hole this is (the session's name); empty = say nothing
+    var subtitle: String = ""    // and where it works (its folder)
     var rows: [LegendRow] = []
     var footer: String = ""
     var action: String = ""      // the click target's label; empty = nothing to click
@@ -31,6 +33,17 @@ struct LegendView: View {
                 .font(.system(size: 10, weight: .semibold))
                 .kerning(1.2)
                 .foregroundStyle(.secondary)
+            if !model.content.title.isEmpty {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(model.content.title).font(.system(size: 13, weight: .semibold))
+                    if !model.content.subtitle.isEmpty {
+                        Text(model.content.subtitle).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    }
+                }
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: 250, alignment: .leading)
+            }
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 9) {
                 ForEach(model.content.rows) { row in
                     GridRow {

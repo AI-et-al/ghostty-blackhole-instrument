@@ -3,9 +3,15 @@
 The [Ghostty black hole](https://github.com/s0xDk/ghostty-blackhole), turned into an
 instrument for Claude Code. Upstream grows a black hole in your terminal as the context
 window fills. This fork keeps that and makes the accretion disk show what the session is
-doing right now, using numbers from [Tokenograph](https://github.com/AI-et-al/Tokenograph).
+doing right now. The numbers come from [Tokenograph](https://github.com/AI-et-al/Tokenograph),
+which reads the transcript the agent writes as it works.
 
-![The disk waking up, a cache rebuild flaring through it, and the cache warming back](docs/demo.gif)
+![A session coming back after two hours idle: the disk wakes, the expired cache is rebuilt in a flare, and the disk warms back to white](docs/session.gif)
+
+That is a real session, replayed: a prompt arrives after two hours idle, the prompt cache
+has expired and is rebuilt, and it warms back over the next few model calls. The waits
+between calls are shortened. The conversation it comes from is in
+[A real session](#a-real-session).
 
 | Read-out | What it measures | How it looks |
 |---|---|---|
@@ -13,10 +19,6 @@ doing right now, using numbers from [Tokenograph](https://github.com/AI-et-al/To
 | **Burn** | Output tokens per second | Disk brightness and spin. Idle is a dim, slow ember. |
 | **Heat** | Prompt-cache health | Disk colour: white-hot while the cache is hitting, amber after it is lost, warming back over the next few calls |
 | **Flare** | A cache rebuild or a compaction | A blue-white shock ring through the disk: outward for a rebuild, inward plus a pale shell for a compaction |
-
-![Idle, working, cache lost, and a rebuild flare](docs/states.jpg)
-
-Clockwise from top left: idle, working, a cache-rebuild flare, cache lost.
 
 On macOS there is also a hover legend: point at the hole for the live numbers, click to open
 the session in Tokenograph.
@@ -26,6 +28,173 @@ the session in Tokenograph.
 There is a port to the **Claude desktop app** as well (macOS): an overlay draws the same hole
 over the Claude window, one for each Code-tab session, with the same read-outs and the same
 hover legend. See [Claude desktop overlay (macOS)](#claude-desktop-overlay-macos).
+
+## Contents
+
+- [A real session](#a-real-session)
+- [Caught live](#caught-live)
+- [Status](#status)
+- [Requirements](#requirements)
+- [Try it without installing anything](#try-it-without-installing-anything)
+- [Install](#install)
+- [Hover legend (macOS)](#hover-legend-macos)
+- [Claude desktop overlay (macOS)](#claude-desktop-overlay-macos)
+- [Drive it by hand](#drive-it-by-hand)
+- [How it works](#how-it-works)
+- [Tuning](#tuning)
+- [Known limits](#known-limits)
+- [Files](#files)
+- [Credits and licence](#credits-and-licence)
+
+## A real session
+
+Everything in this section comes from one conversation: the Claude Code session this
+instrument was built in, on 16 November 2026. It made 177 model calls and 270 tool calls,
+and its 1M-token window ended 59% full. The prompts and replies are quoted as written.
+
+It is a replay, not a recording. The session ran in the Claude desktop app before the
+overlay existed, so nobody saw this hole at the time. To make the pictures, the transcript
+was cut at each moment, the bridge derived the read-outs from what was left (the numbers
+`blackhole_instrument.py show` prints), and the browser preview drew them. The terminal
+behind the hole is real too, but from a different conversation: it is a screenshot of an
+unrelated Claude Code session in Ghostty, part-way through a smoke test, taken with the
+hole hidden.
+
+![Four moments from the session: working, a small rebuild, idle, and the cache expiring](docs/session.jpg)
+
+Top row: working, then a small rebuild eight seconds later. Bottom row: idle three hours on,
+then the first call after the cache expired.
+
+| Time | Fill | Output | Burn | Heat | Flare |
+|---|---|---|---|---|---|
+| 11:43:51 | 21% | 134 tok/s | 0.76 | 0.98 | |
+| 11:43:59 | 23% | 134 tok/s | 0.76 | 0.25 | Rebuild, 173,821 tokens |
+| 11:47:09 | 23% | 123 tok/s | 0.71 | 0.91 | |
+| 14:42:49 | 57% | Turn over | 0 | 0.99 | |
+| 16:49:08 | 57% | 132 tok/s | 0.75 | 0.00 | Rebuild, 574,645 tokens |
+| 16:50:00 | 58% | Turn over | 0 | 0.76 | |
+| 22 Nov, 16:58 | 59% | Turn over | 0 | 0.30 | Rebuild, 588,399 tokens |
+
+Heat is cache health: 1 is a cache that is hitting, 0 is a cache that is gone.
+
+**11:38, working.**
+
+> **Claude:** Which idea should I spike first?
+>
+> **Prompt:** Live instrument
+
+The other option was "Fleet sky". Claude then worked for 23 minutes:
+45 model calls and 73 tool calls. Five minutes in, the window held 206,085 tokens and
+output was running at 134 tokens a second. The hole is small and sits in its corner, and
+the disk is bright, white and spinning fast.
+
+**11:43:59, a rebuild in the middle of the work.** Nothing was typed. The next request
+found that the start of its window no longer matched the cache, and 173,821 tokens were
+computed again. Tokenograph could not name the cause (its words: "prefix changed: tool set,
+system prompt, or history edit") and prices the event at about $3.30 at API list price.
+Heat fell from 0.98 to 0.25 in one call and a flare went out through the disk. It was a
+small one, because the rebuild was 17% of the window. Heat then climbed back as each
+call hit the new cache: 0.47, 0.63, 0.74, 0.82, 0.87, 0.91. Three minutes later the disk
+was white again.
+
+**12:23, no colours.** This exchange is about the hole in a Ghostty tab that was open
+beside the session, a quarter of an hour after the instrument was first switched on:
+
+> **Prompt:** I'm watching the black hole carefully and I'm not seeing any colors yet that
+> would indicate the new tokenograph-bridge is in effect. can you tell?
+>
+> **Claude:** Yes, it's in effect. You're not seeing colour because your session's cache is
+> healthy, and I made the colour response too insensitive to show anything short of a
+> near-total cache loss. […] At 91% the disk is at about 12,400 K, which looks the same as
+> fully healthy. In practice you'd only see amber for two or three calls after a full cache
+> rebuild.
+
+Claude had read the bridge's state file for that tab: 115 tokens a second, shown as burn
+0.68, and cache health 0.91.
+
+> **Claude:** Retune the shader so cache health tints the disk much sooner?
+>
+> **Prompt:** Leave it
+
+It is still tuned that way. [Tuning](#tuning) says which dials change it.
+
+**14:42, turn over.**
+
+> **Prompt:** Write the brief
+>
+> **Claude:** The brief is written at docs/PORTING.md. It's uncommitted, so nothing has
+> gone to the public repo. […]
+
+By now the window held 574,004 tokens, so the hole is large. The turn has ended, so burn is
+0 and the disk is a dim, slow ember. The cache is still healthy (0.99), so the little light
+there is stays white.
+
+**16:48, back after the cache expired.** This is the animation at the top of the page.
+
+> **Prompt (15:24):** Commit the working tree changes with a sensible message.
+>
+> **Claude:** You've hit your 5-hour limit · resets 3:50pm (America/Chicago)
+>
+> **Prompt (16:48):** I hit my usage limit while you were working, but it has reset now.
+> Please continue from where you left off.
+
+The last model call had finished two hours and five minutes earlier, and the cache lives
+for one hour. The first request computed the whole window again: 574,645 tokens. Heat went
+to 0.00, the disk turned amber, and a larger flare went through it. As the following calls
+hit the rebuilt cache, heat came back to 0.51, 0.66 and 0.76, and then the turn ended.
+
+**Six days later.**
+
+> **Prompt:** Yes, it's back
+
+"It" is the black hole, which had gone missing from a Ghostty tab until a config reload.
+After 144 hours idle, this three-word reply cost another full rebuild: 588,399 tokens. The
+turn ended one call later with heat at 0.30, and that is where the transcript still stands:
+
+```sh
+$ ./blackhole_instrument.py show ~/.claude/projects/<project>/<session>.jsonl
+{
+  "tok_s": 138.32960477102068,
+  "heat": 0.30000000000000004,
+  "working": false,
+  "rebuilds": 3,
+  "compactions": 0,
+  "rebuild_frac": 0.588399,
+  "burn": 0.773
+}
+```
+
+`show` reports the output speed even when the turn is over. The live bridge sends burn 0
+whenever `working` is false.
+
+## Caught live
+
+The pictures above are replays. This one is a screenshot of the instrument running: a
+different Claude Code session, in Ghostty, on 5 December 2026.
+
+![A screenshot of Ghostty with the black hole over a Claude Code session whose status line reads 610k of 1M tokens](docs/live.jpg)
+
+The status line at the bottom reads `610k/1m (60%)`, and the hole is that size because of
+it. The spinner says the model is thinking, so the turn is still running and the disk is
+bright and turning. The red `hook failed` lines in the terminal belong to another tool,
+whose local server was not running. They are not this instrument's hooks.
+
+Tokenograph was not on screen, but it reads the transcript, so its panel can be built for
+any moment afterwards. Here the transcript was cut at 21:41:08, the second the screenshot
+was taken, and the panel built from what was left:
+
+![Tokenograph's Stats card and context chart for the same session, cut at the moment of the screenshot](docs/live-panel.png)
+
+| Read-out | At 21:41:08 | Where the panel shows it |
+|---|---|---|
+| **Fill** | 61% | The ring in the Stats header, and "610k in window": 609,502 of 1M tokens |
+| **Burn** | 0.76 | Output was running at 135 tok/s and the turn was not over |
+| **Heat** | 0.97 | The prompt cache was hitting again, ten calls after the last rebuild |
+| **Flare** | None | The two red marks on the context chart are earlier rebuilds, each of which set one off |
+
+By then the session was 4h51m old: 10 prompts, 84 model calls and 131 tool calls. The two
+rebuilds were 414,460 tokens at request 47, cause unknown, and 567,775 tokens at request 74,
+after 1h50m idle with a one-hour cache.
 
 ## Status
 
@@ -140,17 +309,21 @@ runs the instrument shader over the part of that picture the Claude window cover
 draws the result in a transparent window on top. That window ignores the mouse, so every
 click and scroll lands on whatever is underneath.
 
-One hole per running Code-tab session, in the top-right corner of the Claude window, sized
-by that session's context fill, with the same burn, heat and flare read-outs. It treats the
+One hole, in the top-right corner of the Claude window, for the Code-tab session you have
+on screen: sized by that session's context fill, with the same burn, heat and flare
+read-outs. Switch to another session and the hole becomes that one's. (`"show": "all"`
+draws one for every running session at once instead; see below.) It treats the
 Claude window as Ghostty treats a terminal: sizes are fractions of the window, the bottom
 third (where you type) is left alone, and nothing outside the window is touched. It shows
 only while Claude is the frontmost app; switch to anything else and it is gone, and the
 screen is no longer being captured.
 
 ```sh
+scripts/signing-identity.sh                               # once, optional: keeps the permission across rebuilds (below)
 overlay/build.sh                                          # builds overlay/BlackholeOverlay.app
 scripts/switch.py on                                      # installs it as a login item and starts it
 scripts/switch.py restart-overlay                         # after a rebuild, or after granting the permission
+scripts/switch.py overlay off                             # hide the hole (on, toggle); see "The switch" below
 overlay/.build/release/BlackholeOverlay --demo --verbose  # a made-up session, to look at it now
 ```
 
@@ -165,16 +338,55 @@ binary from a terminal, or from a Claude session, and that is the terminal or Cl
 probably already has it: the hole appears and BlackholeOverlay itself has been allowed
 nothing. That is how the first version seemed fine for a day and then was gone after a
 restart of the Mac: it had been started by hand, so nothing started it again, and the login
-item that now does is judged on its own name. `overlay/build.sh` changes the ad-hoc
-signature, so macOS asks again after each rebuild.
+item that now does is judged on its own name.
+
+macOS gives the permission to a signature, not to a name. Signed ad hoc, every build is a
+different app as far as macOS can tell: after a rebuild the switch in System Settings still
+shows on, the overlay is refused anyway, and switching it off and on again does not help.
+The way out is `tccutil reset ScreenCapture com.blackholeinstrument.overlay`, then allow it
+again and restart it.
+
+`scripts/signing-identity.sh` ends that. Run once, it puts a self-signed code-signing
+certificate ("Blackhole Instrument Local Signing") in your login keychain, and
+`overlay/build.sh` signs with it whenever it is there. Each build is then the same app to
+macOS (the bundle id plus that certificate), and the permission stays. The first build
+signed this way still needs the reset and one fresh grant, because it is not the app the
+old grant was given to. The certificate vouches for nothing, and no Mac trusts it, yours
+included; to remove it, delete it and its private key in Keychain Access, and the build
+goes back to ad hoc.
 
 The login item is the LaunchAgent `com.blackholeinstrument.overlay`; `scripts/switch.py
 status` shows it and `scripts/switch.py off` removes it. `pkill -x BlackholeOverlay` stops
 it until the next login or `scripts/switch.py restart-overlay` (it exits cleanly, so launchd
 leaves it stopped; a crash is restarted).
 
+**The switch.** The overlay puts an icon in the menu bar: a filled ring while the hole is
+allowed to show, a dashed one while it is switched off. Its menu has **Show Black Hole**,
+and Control-Option-Command-B flips the same switch from anywhere. So does
+`scripts/switch.py overlay off` (or `on`, or `toggle`), which takes effect within a second.
+Off means no hole, no screen capture (so the recording indicator goes too) and no looking
+for sessions; the helper stays running, idle, so switching back on needs no new permission.
+The switch is `enabled` in the settings file, so it is still where you left it after a
+restart. It is the overlay's alone: Ghostty's holes are not touched.
+
+**Whose hole it is.** Every running Code-tab session is tracked, and the hole shown is
+the one for the session in view. The menu lists each tracked session by the title it has
+in the app's sidebar, with its context fill, and ticks the one whose hole is up; choosing
+one opens it in Tokenograph. The hover legend carries the same title at its top. **Only
+for the Session in View** in the menu, or `"show": "all"` in the settings, turns that off:
+then every running session has a hole at once, in its own corner, and the menu says which
+corner. That is how the overlay first worked; with three sessions running it buried the
+window.
+
+Which session is in view is read from the app's own session records, which it stamps
+(`lastFocusedAt`) when a session is brought up; the overlay follows within a second or two.
+The app does not stamp anything when you leave the Code tab or open a page that is not a
+session, so the last session you looked at keeps its hole there. A session whose process
+is not running has no hole, in view or not.
+
 **Hover legend.** Hold the pointer on the hole and the same panel the Ghostty legend shows
-appears, with that session's live numbers; one click opens it in Tokenograph. The panel is
+appears, headed by the session's title, with that session's live numbers; one click opens
+it in Tokenograph. The panel is
 the Ghostty helper's own (`legend/Sources/BlackholeLegend/Panel.swift` is shared), but the
 overlay needs none of that helper's detective work: it drew the hole, so it knows where it is.
 
@@ -190,9 +402,14 @@ shader's `DiskLook` from uniforms.
 
 How it finds sessions and numbers:
 
-- A Code-tab session is a `claude` process the desktop app starts from its own copy under
-  `~/Library/Application Support/Claude/claude-code/`, with no terminal. The overlay looks
-  for those every two seconds and takes the session id from `--resume` / `--session-id`.
+- A Code-tab session is a `claude` process the desktop app starts from one of its own
+  copies under `~/Library/Application Support/Claude/` (`claude-code/`, and since late 2026
+  `claude-code-fixed/` as well), with no terminal. The overlay looks for those every two
+  seconds and takes the session id from `--resume` / `--session-id`.
+- A session's title and folder come from the app's own record of it, the file under
+  `~/Library/Application Support/Claude/claude-code-sessions/` whose `cliSessionId` is that
+  id. A session with no record (one pinned from a terminal, say) is called by the start of
+  its id.
 - Claude Code's hooks fire for these sessions too, so the bridge already keeps a state file
   for each. What is missing is the status line, which is what refreshes fill, burn and heat
   in a terminal. The overlay does that part: when a session's transcript changes it runs
@@ -211,10 +428,17 @@ Settings live in `~/.config/blackhole-instrument/overlay.json`, read again whene
 changes. All keys are optional; these are the defaults:
 
 ```json
-{"surface": "window", "only_when_active": true, "size_scale": 0.6, "lens_reach": 4,
+{"enabled": true, "menu_bar": true, "shortcut": true, "show": "focused",
+ "surface": "window", "only_when_active": true, "size_scale": 0.6, "lens_reach": 4,
  "tunables": {"TOKEN_REACH": 0.45},
  "fps": 60, "alpha": [0.012, 0.06], "max_holes": 6}
 ```
+
+- `enabled` is the switch. `menu_bar: false` takes the icon out of the menu bar and
+  `shortcut: false` gives Control-Option-Command-B back; `scripts/switch.py overlay on|off`
+  works either way.
+- `show` is `"focused"` (a hole for the session in view only) or `"all"` (one for every
+  running session).
 
 - `size_scale` multiplies `HOLE_RADIUS`. Chat text is harder to read bent than terminal
   output, so the hole is somewhat smaller here than in Ghostty: at 0.6 a session at 59%
@@ -232,7 +456,8 @@ changes. All keys are optional; these are the defaults:
 - `alpha` is the colour difference at which a bent pixel starts and finishes covering the
   screen. Pixels the hole is not visibly moving are left alone, so they stay live.
 
-A second session gets the top-left corner; their fields add up. To see what the helper is
+With `"show": "all"`, a second session gets the top-left corner and their fields add up; a
+third shares the first one's corner. To see what the helper is
 shading:
 
 ```sh
@@ -247,8 +472,14 @@ Limits, and what has and has not been checked (one Mac, macOS 27.2, a 5K display
   the window it is given and follows it when it moves; it is hidden while another app is
   in front; the heat colour, burn brightness and a flare, with `--demo`; the legend panel
   draws above the hole and is not bent by it; the knob takes the mouse, morphs the disk
-  and saves its position.
-- **Not checked:** the hole over the real Claude window (the window tests used whichever
+  and saves its position; the switch from `scripts/switch.py overlay off`, from the
+  shortcut and from the settings file, and that it is remembered; the menu's list of
+  sessions against three real ones (with `--menu-test`, which prints the menu); that the
+  session marked in view is the one the app's records say was focused last; that a build
+  signed with the fixed certificate keeps its Screen Recording permission (two rebuilds
+  with different binaries, each restarted under launchd and not refused).
+- **Not checked:** the menu bar icon and its menu with a real pointer; the title at the top
+  of the hover legend; the hole changing hands on screen as the session in view changes; the hole over the real Claude window (the window tests used whichever
   app was in front, through the `app` setting, a bundle id); hovering with a real pointer
   and the click through to Tokenograph (the panel was forced up with `--legend-test`); the
   knob in the Ghostty legend, which shows none (its helper would have to rewrite the shader
@@ -274,6 +505,14 @@ In a Ghostty tab running the instrument shader:
 ./blackhole_instrument.py off
 ./blackhole_instrument.py show ~/.claude/projects/<project>/<session>.jsonl   # the derived numbers
 ```
+
+`demo` and `set` send made-up values, so they show every read-out without waiting for a
+session to produce it. This clip was made the same way:
+
+![Made-up values: the disk waking up, a rebuild flare, and the cache warming back](docs/demo.gif)
+
+`show` is the one that reads a real session. [A real session](#a-real-session) has its
+output for the conversation described there.
 
 ## How it works
 
@@ -334,8 +573,10 @@ New tunables sit with the upstream ones at the top of `shader/blackhole-instrume
 Reload Ghostty's config after changing them.
 
 The colour response is deliberately quiet: with a hot base disk temperature, the disk only
-looks warm once cache health falls below about half. Lower `DISK_TEMP`, or raise
-`HEAT_COLD_K`, if you want smaller cache misses to show.
+looks warm once cache health falls below about half. In the [real session](#a-real-session)
+that meant a healthy 0.91 looked the same as 1.0, and amber showed only for the few calls
+after each rebuild. Lower `DISK_TEMP`, or raise `HEAT_COLD_K`, if you want smaller cache
+misses to show.
 
 ## Known limits
 
@@ -360,6 +601,7 @@ looks warm once cache health falls below about half. Lower `DISK_TEMP`, or raise
 | `preview/` | Browser preview and its small server |
 | `legend/` | The hover legend helper (Swift) and `build.sh` |
 | `overlay/` | The Claude desktop overlay (Swift) and `build.sh` |
+| `docs/` | The pictures on this page, and `PORTING.md`, the brief for porting to other harnesses |
 | `tests/` | `python3 -m unittest discover -s tests` |
 
 ## Credits and licence

@@ -6,6 +6,7 @@
   scripts/switch.py off [--harness H] [--dry-run]    undo what "on" did (one harness or all)
   scripts/switch.py restart-legend                   run the newest build of the hover legend
   scripts/switch.py restart-overlay                  run the newest build of the Claude desktop overlay
+  scripts/switch.py overlay on|off|toggle            show or hide the hole over the Claude desktop app
 
 "on" works out what you already have and changes as little as it can (default harness: claude):
 
@@ -80,6 +81,7 @@ class Paths:
         self.overlay_bin = os.path.join(root, "overlay", "BlackholeOverlay.app", "Contents", "MacOS", "BlackholeOverlay")
         self.overlay_plist = os.path.join(self.home, "Library", "LaunchAgents", OVERLAY_LABEL + ".plist")
         self.overlay_log = os.path.join(self.home, ".cache", "blackhole-instrument", "overlay.log")
+        self.overlay_config = os.path.join(self.home, ".config", "blackhole-instrument", "overlay.json")
 
     def ghostty_config(self):
         candidates = [os.path.join(self.home, ".config", "ghostty", "config"),
@@ -485,6 +487,35 @@ def overlay_running():
     return agent_loaded(OVERLAY_LABEL)
 
 
+def overlay_enabled(p):
+    """The overlay's own switch: "enabled" in overlay.json, on unless it says false."""
+    try:
+        return json.loads(read(p.overlay_config)).get("enabled") is not False
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def overlay_set_enabled(p, want):
+    """Flip the overlay's switch (want: True, False, or None to toggle). The running
+    overlay reads the file again within a second; nothing is started or stopped, so
+    the hole comes and goes without a new screen-recording prompt. Returns the new state."""
+    try:
+        settings = json.loads(read(p.overlay_config))
+        if not isinstance(settings, dict):
+            raise ValueError("overlay.json is not an object")
+    except OSError:
+        settings = {}
+    if want is None:
+        want = settings.get("enabled") is False
+    settings["enabled"] = bool(want)
+    os.makedirs(os.path.dirname(p.overlay_config), exist_ok=True)
+    tmp = p.overlay_config + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(json.dumps(settings, indent=2, sort_keys=True) + "\n")
+    os.replace(tmp, p.overlay_config)
+    return bool(want)
+
+
 def overlay_on(p, run, record):
     """The Claude desktop overlay as a login item. Started by hand (open ...app) it
     does not come back after the Mac restarts, and nothing says that it is gone."""
@@ -618,17 +649,31 @@ def status(p):
     print("tuner edits         ", "instrument" if link == p.shader else "upstream" if link else "no tuner found")
     print("hover legend        ", "running" if legend_running() else
           "installed, not running" if os.path.isfile(p.legend_plist) else "off")
-    print("desktop overlay     ", "running" if overlay_running() else
+    print("desktop overlay     ", "running, switched off (scripts/switch.py overlay on)"
+          if overlay_running() and not overlay_enabled(p) else "running" if overlay_running() else
           "installed, not running" if os.path.isfile(p.overlay_plist) else
           "built, not a login item (run: scripts/switch.py on)" if os.path.isfile(p.overlay_bin) else "off")
     print("install record      ", p.manifest if os.path.isfile(p.manifest) else "none")
 
 
 def main(argv):
-    if not argv or argv[0] not in ("on", "off", "status", "restart-legend", "restart-overlay"):
+    if not argv or argv[0] not in ("on", "off", "status", "restart-legend", "restart-overlay", "overlay"):
         print(__doc__.strip())
         return 2
     p = Paths()
+    if argv[0] == "overlay":
+        if len(argv) != 2 or argv[1] not in ("on", "off", "toggle"):
+            print("usage: scripts/switch.py overlay on|off|toggle")
+            return 2
+        try:
+            now_on = overlay_set_enabled(p, {"on": True, "off": False, "toggle": None}[argv[1]])
+        except ValueError as e:
+            print("could not read %s: %s" % (p.overlay_config, e))
+            return 1
+        print("desktop overlay switched %s" % ("on" if now_on else "off: no hole, no screen capture"))
+        if not overlay_running():
+            print("(it is not running; start it with: scripts/switch.py on)")
+        return 0
     if argv[0] == "status":
         status(p)
         return 0

@@ -112,7 +112,7 @@ final class HoverLegend {
             let r = seen[0].intValue, c = seen[1].intValue
             footer = "This session: \(r) cache rebuild\(r == 1 ? "" : "s") · \(c) compaction\(c == 1 ? "" : "s")"
         }
-        return LegendContent(rows: [
+        return LegendContent(title: s.label, subtitle: s.name?.folder ?? "", rows: [
             LegendRow(symbol: "circle.circle", measure: "Context window", cue: "Size of the hole",
                       value: "\(Int((fill * 100).rounded()))%"),
             LegendRow(symbol: "sun.max", measure: "Output speed", cue: "Brightness and spin of the disk", value: speed),

@@ -263,6 +263,29 @@ class Extras(unittest.TestCase):
         h.off()
         self.assertFalse(os.path.exists(h.p.overlay_plist))
 
+    def test_overlay_switch_flips_one_key_and_keeps_the_rest(self):
+        h = Home()
+        self.assertTrue(switch.overlay_enabled(h.p))             # no file yet: on
+        self.assertFalse(switch.overlay_set_enabled(h.p, False))
+        self.assertEqual(json.loads(h.get(h.p.overlay_config)), {"enabled": False})
+        self.assertFalse(switch.overlay_enabled(h.p))
+        h.put(h.p.overlay_config, json.dumps({"look": ["Gargantua", "Inferno", 0.67], "enabled": False, "fps": 30}))
+        self.assertTrue(switch.overlay_set_enabled(h.p, None))    # toggle
+        self.assertEqual(json.loads(h.get(h.p.overlay_config)),
+                         {"look": ["Gargantua", "Inferno", 0.67], "enabled": True, "fps": 30})
+        self.assertFalse(switch.overlay_set_enabled(h.p, None))
+        self.assertTrue(switch.overlay_set_enabled(h.p, True))
+        self.assertTrue(switch.overlay_enabled(h.p))
+
+    def test_overlay_switch_refuses_a_settings_file_it_cannot_read(self):
+        # Rewriting a file that does not parse would throw the owner's settings away.
+        h = Home()
+        h.put(h.p.overlay_config, '{"look": "Gargantua",')
+        with self.assertRaises(ValueError):
+            switch.overlay_set_enabled(h.p, False)
+        self.assertEqual(h.get(h.p.overlay_config), '{"look": "Gargantua",')
+        self.assertTrue(switch.overlay_enabled(h.p))
+
     @unittest.skipUnless(sys.platform == "darwin", "the desktop overlay is macOS only")
     def test_overlay_login_item_stays_while_one_harness_is_still_on(self):
         h = Home()
