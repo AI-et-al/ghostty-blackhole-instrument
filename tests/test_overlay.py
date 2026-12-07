@@ -74,32 +74,56 @@ class OverlayTitles(unittest.TestCase):
     """A hole is drawn per running session, so the menu and the legend have to say
     whose it is. The names come from the desktop app's own session records."""
 
-    def names(self, records, *ids):
+    def lookup(self, records, *ids):
+        """records: (seconds ago the file was written, record) pairs."""
         import tempfile
+        import time
         with tempfile.TemporaryDirectory() as root:
             folder = os.path.join(root, "account", "org")
             os.makedirs(folder)
-            for i, record in enumerate(records):
-                with open(os.path.join(folder, "local_%d.json" % i), "w") as f:
+            now = time.time()
+            for i, (age, record) in enumerate(records):
+                path = os.path.join(folder, "local_%d.json" % i)
+                with open(path, "w") as f:
                     json.dump(record, f)
+                os.utime(path, (now - age, now - age))
             with open(os.path.join(folder, "local_broken.json"), "w") as f:
                 f.write("{not json")
             r = subprocess.run([BINARY, "--titles", root] + list(ids), capture_output=True, text=True, timeout=20)
             self.assertEqual(r.returncode, 0, r.stderr)
             return json.loads(r.stdout)
 
+    A, B, C, D = ("11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222",
+                  "33333333-3333-3333-3333-333333333333", "44444444-4444-4444-4444-444444444444")
+
     def test_title_and_folder_come_from_the_session_record(self):
-        a, b, c = ("11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222",
-                   "33333333-3333-3333-3333-333333333333")
-        got = self.names([
-            {"cliSessionId": a, "title": "Fix the login bug", "cwd": "/Users/x/Projects/webapp"},
-            {"cliSessionId": b, "title": "On/off toggle switch",
-             "cwd": "/Users/x/Library/Application Support/Claude/scratch-workspaces/u/v/scratch-2026-12-07-8ca87f"},
-            {"cliSessionId": c, "title": "", "cwd": "/Users/x/Projects/untitled-thing"},
-            {"cliSessionId": "44444444-4444-4444-4444-444444444444", "title": "Someone else"},
+        a, b, c = self.A, self.B, self.C
+        got = self.lookup([
+            (10, {"cliSessionId": a, "title": "Fix the login bug", "cwd": "/Users/x/Projects/webapp"}),
+            (20, {"cliSessionId": b, "title": "On/off toggle switch",
+                  "cwd": "/Users/x/Library/Application Support/Claude/scratch-workspaces/u/v/scratch-2026-12-07-8ca87f"}),
+            (30, {"cliSessionId": c, "title": "", "cwd": "/Users/x/Projects/untitled-thing"}),
+            (40, {"cliSessionId": self.D, "title": "Someone else"}),
         ], a, b.upper(), c, "55555555-5555-5555-5555-555555555555")
-        self.assertEqual(got, {
+        self.assertEqual(got["names"], {
             a: {"title": "Fix the login bug", "folder": "webapp"},
             b: {"title": "On/off toggle switch", "folder": None},       # a scratch folder's name says nothing
             c: {"title": "untitled-thing", "folder": None},             # no title yet: the folder stands in
         })
+        self.assertIsNone(got["focused"])                                # no record says it was ever looked at
+
+    def test_the_session_in_view_is_the_one_focused_last(self):
+        import time
+        ms = time.time() * 1000
+        a, b, c = self.A, self.B, self.C
+        records = [
+            # b is the busy one, so its record is the newest file; a was looked at last.
+            (2, {"cliSessionId": b, "title": "Busy", "lastFocusedAt": ms - 600_000}),
+            (50, {"cliSessionId": a, "title": "In view", "lastFocusedAt": ms - 60_000}),
+            (4000, {"cliSessionId": c, "title": "Old", "lastFocusedAt": ms - 5_000_000}),
+        ]
+        self.assertEqual(self.lookup(records, a, b, c)["focused"], a)
+        # The session in view need not be one that has a hole: then no hole is the answer.
+        got = self.lookup(records, b, c)
+        self.assertEqual(got["focused"], a)
+        self.assertEqual(sorted(got["names"]), [b, c])

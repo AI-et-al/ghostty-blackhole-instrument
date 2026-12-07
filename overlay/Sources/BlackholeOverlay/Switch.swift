@@ -5,7 +5,8 @@ import Carbon.HIToolbox
 struct TrackedLine {
     var id: String
     var name: String
-    var detail: String            // "43% · top right"
+    var detail: String            // "43% of context · top right"
+    var shown: Bool               // its hole is the one on screen (only marked when one hole is shown at a time)
     var canOpen: Bool             // there is a transcript, so Tokenograph has something to show
 }
 
@@ -19,7 +20,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var isOn: () -> Bool = { true }
     var tracked: () -> [TrackedLine] = { [] }
     var shortcutShown = false
+    var onlyInView: () -> Bool = { true }
     var onToggle: (() -> Void)?
+    var onToggleInView: (() -> Void)?
     var onOpen: ((String) -> Void)?
 
     override init() {
@@ -59,18 +62,28 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         toggle.target = self
         toggle.state = on ? .on : .off
         menu.addItem(toggle)
+        let one = NSMenuItem(title: "Only for the Session in View", action: #selector(toggleInView(_:)), keyEquivalent: "")
+        one.target = self
+        one.state = onlyInView() ? .on : .off
+        one.isEnabled = on
+        one.toolTip = "Off: a hole for every running Code session"
+        menu.addItem(one)
         menu.addItem(.separator())
         if !on {
             menu.addItem(note("Off: not watching sessions or the screen"))
         } else {
             let lines = tracked()
             menu.addItem(.sectionHeader(title: lines.count > 1 ? "Tracking \(lines.count) sessions" : "Tracking"))
+            if onlyInView(), !lines.isEmpty, !lines.contains(where: { $0.shown }) {
+                menu.addItem(note("The session in view is not one of these"))
+            }
             if lines.isEmpty { menu.addItem(note("No Code session is running")) }
             for line in lines {
                 let entry = NSMenuItem(title: line.name, action: line.canOpen ? #selector(open(_:)) : nil, keyEquivalent: "")
                 entry.target = self
                 entry.representedObject = line.id
                 entry.isEnabled = line.canOpen
+                entry.state = line.shown ? .on : .off
                 if #available(macOS 14.4, *) { entry.subtitle = line.detail }
                 else { entry.title = line.name + "  ·  " + line.detail }
                 entry.toolTip = line.canOpen ? "Open this session in Tokenograph" : nil
@@ -108,6 +121,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func toggle(_ sender: Any?) { onToggle?() }
+    @objc private func toggleInView(_ sender: Any?) { onToggleInView?() }
     @objc private func open(_ sender: NSMenuItem) { if let id = sender.representedObject as? String { onOpen?(id) } }
     @objc private func quit(_ sender: Any?) { NSApp.terminate(nil) }
 }

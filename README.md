@@ -309,8 +309,10 @@ runs the instrument shader over the part of that picture the Claude window cover
 draws the result in a transparent window on top. That window ignores the mouse, so every
 click and scroll lands on whatever is underneath.
 
-One hole per running Code-tab session, in the top-right corner of the Claude window, sized
-by that session's context fill, with the same burn, heat and flare read-outs. It treats the
+One hole, in the top-right corner of the Claude window, for the Code-tab session you have
+on screen: sized by that session's context fill, with the same burn, heat and flare
+read-outs. Switch to another session and the hole becomes that one's. (`"show": "all"`
+draws one for every running session at once instead; see below.) It treats the
 Claude window as Ghostty treats a terminal: sizes are fractions of the window, the bottom
 third (where you type) is left alone, and nothing outside the window is touched. It shows
 only while Claude is the frontmost app; switch to anything else and it is gone, and the
@@ -352,11 +354,20 @@ for sessions; the helper stays running, idle, so switching back on needs no new 
 The switch is `enabled` in the settings file, so it is still where you left it after a
 restart. It is the overlay's alone: Ghostty's holes are not touched.
 
-**Whose hole it is.** There is a hole for every Code-tab session that is running, not for
-the one on screen, so a hole can belong to a session you are not looking at. The menu
-lists each session being tracked, by the title it has in the app's sidebar, with its
-context fill and the corner its hole lives in; choosing one opens it in Tokenograph. The
-hover legend carries the same title at its top.
+**Whose hole it is.** Every running Code-tab session is tracked, and the hole shown is
+the one for the session in view. The menu lists each tracked session by the title it has
+in the app's sidebar, with its context fill, and ticks the one whose hole is up; choosing
+one opens it in Tokenograph. The hover legend carries the same title at its top. **Only
+for the Session in View** in the menu, or `"show": "all"` in the settings, turns that off:
+then every running session has a hole at once, in its own corner, and the menu says which
+corner. That is how the overlay first worked; with three sessions running it buried the
+window.
+
+Which session is in view is read from the app's own session records, which it stamps
+(`lastFocusedAt`) when a session is brought up; the overlay follows within a second or two.
+The app does not stamp anything when you leave the Code tab or open a page that is not a
+session, so the last session you looked at keeps its hole there. A session whose process
+is not running has no hole, in view or not.
 
 **Hover legend.** Hold the pointer on the hole and the same panel the Ghostty legend shows
 appears, headed by the session's title, with that session's live numbers; one click opens
@@ -402,7 +413,7 @@ Settings live in `~/.config/blackhole-instrument/overlay.json`, read again whene
 changes. All keys are optional; these are the defaults:
 
 ```json
-{"enabled": true, "menu_bar": true, "shortcut": true,
+{"enabled": true, "menu_bar": true, "shortcut": true, "show": "focused",
  "surface": "window", "only_when_active": true, "size_scale": 0.6, "lens_reach": 4,
  "tunables": {"TOKEN_REACH": 0.45},
  "fps": 60, "alpha": [0.012, 0.06], "max_holes": 6}
@@ -411,6 +422,8 @@ changes. All keys are optional; these are the defaults:
 - `enabled` is the switch. `menu_bar: false` takes the icon out of the menu bar and
   `shortcut: false` gives Control-Option-Command-B back; `scripts/switch.py overlay on|off`
   works either way.
+- `show` is `"focused"` (a hole for the session in view only) or `"all"` (one for every
+  running session).
 
 - `size_scale` multiplies `HOLE_RADIUS`. Chat text is harder to read bent than terminal
   output, so the hole is somewhat smaller here than in Ghostty: at 0.6 a session at 59%
@@ -428,7 +441,8 @@ changes. All keys are optional; these are the defaults:
 - `alpha` is the colour difference at which a bent pixel starts and finishes covering the
   screen. Pixels the hole is not visibly moving are left alone, so they stay live.
 
-A second session gets the top-left corner; their fields add up. To see what the helper is
+With `"show": "all"`, a second session gets the top-left corner and their fields add up; a
+third shares the first one's corner. To see what the helper is
 shading:
 
 ```sh
@@ -445,9 +459,10 @@ Limits, and what has and has not been checked (one Mac, macOS 27.2, a 5K display
   draws above the hole and is not bent by it; the knob takes the mouse, morphs the disk
   and saves its position; the switch from `scripts/switch.py overlay off`, from the
   shortcut and from the settings file, and that it is remembered; the menu's list of
-  sessions against three real ones (with `--menu-test`, which prints the menu).
+  sessions against three real ones (with `--menu-test`, which prints the menu); that the
+  session marked in view is the one the app's records say was focused last.
 - **Not checked:** the menu bar icon and its menu with a real pointer; the title at the top
-  of the hover legend; the hole over the real Claude window (the window tests used whichever
+  of the hover legend; the hole changing hands on screen as the session in view changes; the hole over the real Claude window (the window tests used whichever
   app was in front, through the `app` setting, a bundle id); hovering with a real pointer
   and the click through to Tokenograph (the panel was forced up with `--legend-test`); the
   knob in the Ghostty legend, which shows none (its helper would have to rewrite the shader

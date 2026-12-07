@@ -74,6 +74,9 @@ struct Config {
     var enabled = true
     var menuBar = true                                // the switch as a menu bar icon
     var shortcut = true                               // and as a system-wide key, HotKey.label
+    /// "focused": a hole only for the session the app has on screen. "all": one for
+    /// every running session.
+    var show = "focused"
     /// "window": the hole lives inside the Claude window, as it lives inside a terminal.
     /// "display": it has the whole screen.
     var surface = "window"
@@ -93,6 +96,7 @@ struct Config {
         if let v = j["enabled"] as? Bool { c.enabled = v }
         if let v = j["menu_bar"] as? Bool { c.menuBar = v }
         if let v = j["shortcut"] as? Bool { c.shortcut = v }
+        if let v = j["show"] as? String, v == "focused" || v == "all" { c.show = v }
         if let v = j["surface"] as? String, v == "window" || v == "display" { c.surface = v }
         if let v = j["only_when_active"] as? Bool { c.onlyWhenActive = v }
         // A display is not a window: there the hole may roam further and the Dock strip is all that is kept clear.
@@ -215,6 +219,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusMenu.isOn = { [weak self] in self?.config.enabled ?? true }
         statusMenu.tracked = { [weak self] in self?.trackedLines() ?? [] }
         statusMenu.onToggle = { [weak self] in self?.toggle() }
+        statusMenu.onlyInView = { [weak self] in self?.config.show != "all" }
+        statusMenu.onToggleInView = { [weak self] in
+            guard let self else { return }
+            self.config.show = self.config.show == "all" ? "focused" : "all"
+            if self.save("show", self.config.show) { self.configStamp = mtime(self.options.config) }
+            self.applySwitch()
+        }
         statusMenu.onOpen = { [weak self] id in self?.store.openPanel(id) }
         hotKey.onPress = { [weak self] in self?.toggle() }
         applySwitch()
@@ -321,6 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Make the menu bar icon and the shortcut match the settings.
     func applySwitch() {
+        store.onlyInView = config.show != "all"
         statusMenu.setPresent(config.menuBar)
         if config.shortcut {
             if !hotKey.isRegistered, !hotKeyRefused, !hotKey.register() {
@@ -352,10 +364,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let fill = Int((Double(s.frame?.fill ?? 0) / 250 * 100).rounded())
             let down = config.surface == "display" && s.slot & 2 == 2
             let corner = (down ? "bottom " : "top ") + (s.slot & 1 == 1 ? "left" : "right")
+            let one = store.onlyInView
             var name = s.label
             // The folder too, unless the title already says it.
             if let folder = s.name?.folder, !name.localizedCaseInsensitiveContains(folder) { name += " (\(folder))" }
-            return TrackedLine(id: s.id, name: name, detail: "\(fill)% of context · \(corner)", canOpen: s.transcript != nil)
+            return TrackedLine(id: s.id, name: name, detail: "\(fill)% of context" + (one ? (s.shown ? " · in view" : "") : " · " + corner),
+                               shown: one && s.shown, canOpen: s.transcript != nil)
         }
     }
 
@@ -522,11 +536,12 @@ if CommandLine.arguments.contains("--wire") {
 }
 
 // --titles <records folder> <session id>...: the names the menu and the legend would
-// show for those sessions, as JSON. tests/test_overlay.py runs it on made-up records.
+// show for those sessions, and the id of the session in view, as JSON. tests/test_overlay.py runs it on made-up records.
 if let at = CommandLine.arguments.firstIndex(of: "--titles"), at + 1 < CommandLine.arguments.count {
     let ids = Set(CommandLine.arguments[(at + 2)...].map { $0.lowercased() })
     let found = SessionTitles(root: CommandLine.arguments[at + 1]).lookup(ids)
-    let out = found.mapValues { ["title": $0.title, "folder": $0.folder ?? NSNull()] as [String: Any] }
+    let names = found.names.mapValues { ["title": $0.title, "folder": $0.folder ?? NSNull()] as [String: Any] }
+    let out: [String: Any] = ["names": names, "focused": found.focused ?? NSNull()]
     FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]))
     exit(0)
 }
