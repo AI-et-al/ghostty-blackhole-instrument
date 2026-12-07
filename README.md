@@ -32,6 +32,7 @@ hover legend. See [Claude desktop overlay (macOS)](#claude-desktop-overlay-macos
 ## Contents
 
 - [A real session](#a-real-session)
+- [Caught live](#caught-live)
 - [Status](#status)
 - [Requirements](#requirements)
 - [Try it without installing anything](#try-it-without-installing-anything)
@@ -165,6 +166,35 @@ $ ./blackhole_instrument.py show ~/.claude/projects/<project>/<session>.jsonl
 
 `show` reports the output speed even when the turn is over. The live bridge sends burn 0
 whenever `working` is false.
+
+## Caught live
+
+The pictures above are replays. This one is a screenshot of the instrument running: a
+different Claude Code session, in Ghostty, on 5 December 2026.
+
+![A screenshot of Ghostty with the black hole over a Claude Code session whose status line reads 610k of 1M tokens](docs/live.jpg)
+
+The status line at the bottom reads `610k/1m (60%)`, and the hole is that size because of
+it. The spinner says the model is thinking, so the turn is still running and the disk is
+bright and turning. The red `hook failed` lines in the terminal belong to another tool,
+whose local server was not running. They are not this instrument's hooks.
+
+Tokenograph was not on screen, but it reads the transcript, so its panel can be built for
+any moment afterwards. Here the transcript was cut at 21:41:08, the second the screenshot
+was taken, and the panel built from what was left:
+
+![Tokenograph's Stats card and context chart for the same session, cut at the moment of the screenshot](docs/live-panel.png)
+
+| Read-out | At 21:41:08 | Where the panel shows it |
+|---|---|---|
+| **Fill** | 61% | The ring in the Stats header, and "610k in window": 609,502 of 1M tokens |
+| **Burn** | 0.76 | Output was running at 135 tok/s and the turn was not over |
+| **Heat** | 0.97 | The prompt cache was hitting again, ten calls after the last rebuild |
+| **Flare** | None | The two red marks on the context chart are earlier rebuilds, each of which set one off |
+
+By then the session was 4h51m old: 10 prompts, 84 model calls and 131 tool calls. The two
+rebuilds were 414,460 tokens at request 47, cause unknown, and 567,775 tokens at request 74,
+after 1h50m idle with a one-hour cache.
 
 ## Status
 
