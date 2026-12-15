@@ -15,6 +15,10 @@ final class Session {
     var transcript: String?
     var tty: String?
     var info: [String: Any] = [:]         // the bridge's state file, for the hover legend
+    var name: SessionName?                // what the desktop app calls it, once found
+    var shown = false                     // has a hole right now (see SessionStore.onlyInView)
+    var shownAt = 0.0                     // when that last became true ...
+    var hiddenAt: Double?                 // ... and when it last stopped being true
     var stateStamp: Date?
     var sawState = false
     var tickedStamp: String?
@@ -50,6 +54,12 @@ final class Session {
         frame = f
     }
 
+    /// What to call this session where a person reads it: the legend and the menu.
+    var label: String {
+        if id == "demo" { return "Demo session" }
+        return name?.title ?? "Session " + id.prefix(8)
+    }
+
     var hole: HoleState? {
         guard let f = frame else { return nil }
         var h = HoleState(id: id, slot: slot, t0: appearedAt, phase: phase)
@@ -64,9 +74,9 @@ final class Session {
 /// Finds the Claude desktop sessions that are running, keeps their instrument state
 /// fresh by running the bridge, and reads the frames back.
 ///
-/// A Code-tab session is a `claude` process that the desktop app starts from its own
-/// bundled copy under ~/Library/Application Support/Claude/claude-code/, with no
-/// terminal. Claude Code's hooks still fire for it, so the bridge already writes a
+/// A Code-tab session is a `claude` process that the desktop app starts from one of
+/// its own bundled copies under ~/Library/Application Support/Claude/ (claude-code/,
+/// claude-code-fixed/, ...), with no terminal. Claude Code's hooks still fire for it, so the bridge already writes a
 /// state file, but nothing refreshes context fill, burn or heat: in a terminal that is
 /// the status line's job, and the desktop app has none. This class does that part.
 final class SessionStore {
@@ -81,6 +91,14 @@ final class SessionStore {
     private let pinned: [String]
     private let scanDesktop: Bool
     private var demoStart = 0.0
+    private let titles = SessionTitles()
+    private var naming = false
+    private var lastNaming = 0.0
+    /// Draw a hole only for the session the desktop app has on screen, not for every
+    /// running one. Pinned sessions and the demo were asked for by name: always drawn.
+    var onlyInView = true
+    /// The session the app last brought into view; nil until the records have been read.
+    private(set) var inView: String?
 
     init(bridge: String, maxHoles: Int, demo: Bool, pinned: [String], scanDesktop: Bool) {
         self.scanDesktop = scanDesktop
@@ -90,7 +108,29 @@ final class SessionStore {
         self.pinned = pinned
     }
 
-    var holes: [HoleState] { sessions.values.sorted { $0.appearedAt < $1.appearedAt }.compactMap { $0.hole } }
+    var holes: [HoleState] {
+        let all = sessions.values.sorted { $0.appearedAt < $1.appearedAt }
+        guard onlyInView else { return all.compactMap { $0.hole } }
+        // One hole at a time lives in the home corner whichever session it belongs
+        // to; a hole on its way out keeps the corner it had.
+        var out: [HoleState] = [], next = 0
+        for s in all {
+            guard var h = s.hole else { continue }
+            if s.shown {
+                h.slot = next; next += 1
+                h.appearedAt = max(h.appearedAt, s.shownAt)
+            } else if let hidden = s.hiddenAt, CACurrentMediaTime() - hidden < 1.0 {
+                h.slot = 0
+                h.goneAt = min(h.goneAt ?? hidden, hidden)
+            } else { continue }
+            out.append(h)
+        }
+        return out
+    }
+
+    func wantsHole(_ s: Session) -> Bool {
+        !onlyInView || s.id == "demo" || pinned.contains(s.id) || s.id == inView
+    }
 
     /// Call a few times a second on the main thread.
     func poll() {
@@ -108,6 +148,13 @@ final class SessionStore {
             }
         }
         for s in sessions.values where s.goneAt == nil && s.id != "demo" { refresh(s, now) }
+        nameSessions(now)
+        for s in sessions.values {
+            let want = s.goneAt == nil && wantsHole(s)
+            if want, !s.shown { s.shownAt = now; s.hiddenAt = nil }
+            if !want, s.shown { s.hiddenAt = s.goneAt ?? now }
+            s.shown = want
+        }
         for (id, s) in sessions { if let g = s.goneAt, now - g > 1.0 { sessions[id] = nil } }
     }
 
@@ -117,7 +164,8 @@ final class SessionStore {
     /// of those processes do not name a session on their command line.
     static func scanProcesses() -> (named: [String], unnamed: Int) {
         let out = run("/bin/ps", ["-axww", "-o", "pid=,command="]) ?? ""
-        let prefix = NSHomeDirectory() + "/Library/Application Support/Claude/claude-code/"
+        // .../Claude/claude-code/<version>/..., and since late 2026 also .../Claude/claude-code-fixed/a/...
+        let prefix = NSHomeDirectory() + "/Library/Application Support/Claude/claude-code"
         let re = try! NSRegularExpression(pattern: "--(?:resume|session-id)[= ]([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})")
         var named: [String] = [], unnamed = 0
         for line in out.split(separator: "\n") {
@@ -163,6 +211,29 @@ final class SessionStore {
         for (id, s) in sessions where id != "demo" && !live.contains(id) && s.goneAt == nil {
             s.goneAt = now
             log("session \(id.prefix(8)) ended")
+        }
+    }
+
+    /// Titles change (the app renames a session once it knows what it is about) and so
+    /// does the session on screen, so both are read again about once a second, off
+    /// the main thread. After the first pass that is a directory listing and, as a
+    /// rule, one record to parse.
+    private func nameSessions(_ now: Double) {
+        guard !naming, now - lastNaming > 1 else { return }
+        let ids = Set(sessions.values.filter { $0.goneAt == nil && $0.id != "demo" }.map { $0.id })
+        guard !ids.isEmpty else { return }
+        lastNaming = now
+        naming = true
+        DispatchQueue.global(qos: .utility).async {
+            let found = self.titles.lookup(ids)
+            DispatchQueue.main.async {
+                self.naming = false
+                for (id, name) in found.names { self.sessions[id]?.name = name }
+                if found.focused != self.inView {
+                    self.inView = found.focused
+                    self.log("in view: " + (found.focused.map { self.sessions[$0]?.label ?? "a session with no hole (\($0.prefix(8)))" } ?? "nothing"))
+                }
+            }
         }
     }
 
